@@ -30,7 +30,7 @@ git_rollback() {
   local label="$1"
   if [ -d "$COMMON_DIR/.git" ]; then
     git -C "$COMMON_DIR" reset -q --hard HEAD
-    git -C "$COMMON_DIR" clean -q -fd
+    git -C "$COMMON_DIR" clean -q -fd -e 'arch/arm64/configs/gki_defconfig.orig'
   fi
   echo "::warning title=$label skipped::Patch had conflicts on 6.6.118 and was rolled back cleanly (see build-logs/chagall-patches/)"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
@@ -67,12 +67,11 @@ if [ "$USE_ADIOS" = "true" ]; then
   ADIOS_P1="$LOG_DIR/0001-adios.patch"
   ADIOS_P2="$LOG_DIR/0002-adios-default.patch"
   curl -fsSL "https://raw.githubusercontent.com/firelzrd/adios/main/patches/stable/0001-linux6.12.44-ADIOS-3.3.0.patch" -o "$ADIOS_P1"
-  curl -fsSL "https://raw.githubusercontent.com/firelzrd/adios/main/patches/stable/0001-linux6.12.44-ADIOS-3.3.0.patch" -o "$ADIOS_P1"
   curl -fsSL "https://raw.githubusercontent.com/firelzrd/adios/main/patches/0002-Make-ADIOS-the-Default-I-O-scheduler.patch" -o "$ADIOS_P2"
 
   patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$ADIOS_P1" > "$LOG_DIR/adios_p1.log" 2>&1 || true
   patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$ADIOS_P2" > "$LOG_DIR/adios_p2.log" 2>&1 || true
-  find "$COMMON_DIR/block" -name '*.rej' -o -name '*.orig' -delete
+  find "$COMMON_DIR/block" \( -name '*.rej' -o -name '*.orig' \) -delete
 
   if [ -f "$COMMON_DIR/block/adios.c" ]; then
     python3 - "$COMMON_DIR" << 'PYEOF'
@@ -220,7 +219,7 @@ if old in txt:
     print("BORE KMI guard: wrapped sched_entity fields with !defined(__GENKSYMS__)")
 PYEOF
 
-    find "$COMMON_DIR" -name '*.orig' -delete
+    find "$COMMON_DIR" -name '*.orig' ! -name 'gki_defconfig.orig' -delete
     cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_SCHED_BORE=y
 EOF
@@ -278,7 +277,7 @@ if "EXPORT_SYMBOL_GPL(idle_cpu);" not in txt and "EXPORT_SYMBOL(idle_cpu);" not 
         open(p, "w").write(txt)
         print("Reflex 6.6 fix: added EXPORT_SYMBOL_GPL(idle_cpu) in kernel/sched/core.c")
 PYEOF
-    find "$COMMON_DIR" -name '*.orig' -delete
+    find "$COMMON_DIR" -name '*.orig' ! -name 'gki_defconfig.orig' -delete
     # Built-in as OPTIONAL governor only — ROM default stays sugov_ext (GKI fallback schedutil)
     cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_CPU_FREQ_GOV_REFLEX=y
