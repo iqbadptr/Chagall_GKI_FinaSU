@@ -187,22 +187,24 @@ unsigned int sysctl_sched_tunable_scaling = SCHED_TUNABLESCALING_LOG;
 assert old_scale in txt, "sysctl_sched_tunable_scaling not found"
 txt = txt.replace(old_scale, new_scale, 1)
 
-# 2) Replace sysctl_sched_base_slice + normalized_sysctl_sched_base_slice (handles 700000ULL or Android 3000000ULL)
+# 2) Replace sysctl_sched_base_slice + optional EXPORT_SYMBOL_GPL + normalized_sysctl_sched_base_slice
 m = re.search(
-    r'(unsigned int sysctl_sched_base_slice\s*=\s*\d+ULL;\s*\nstatic unsigned int normalized_sysctl_sched_base_slice\s*=\s*\d+ULL;)',
+    r'unsigned int sysctl_sched_base_slice\s*=\s*\d+ULL;\s*\n(?:EXPORT_SYMBOL_GPL\(sysctl_sched_base_slice\);\s*\n)?static unsigned int normalized_sysctl_sched_base_slice\s*=\s*\d+ULL;',
     txt,
 )
 assert m, "sysctl_sched_base_slice block not found"
-new_slice = f"""#ifdef CONFIG_SCHED_BORE
+new_slice = """#ifdef CONFIG_SCHED_BORE
 static const unsigned int nsecs_per_tick       = 1000000000ULL / HZ;
 unsigned int sysctl_sched_min_base_slice       = CONFIG_MIN_BASE_SLICE_NS;
-__read_mostly uint sysctl_sched_base_slice     = nsecs_per_tick;
+__read_mostly unsigned int sysctl_sched_base_slice = nsecs_per_tick;
 #else // !CONFIG_SCHED_BORE
-{m.group(1)}
-#endif // CONFIG_SCHED_BORE"""
+unsigned int sysctl_sched_base_slice\t\t\t= 700000ULL;
+static unsigned int normalized_sysctl_sched_base_slice\t= 700000ULL;
+#endif // CONFIG_SCHED_BORE
+EXPORT_SYMBOL_GPL(sysctl_sched_base_slice);"""
 txt = txt[:m.start()] + new_slice + txt[m.end():]
 open(p, "w").write(txt)
-print("BORE fix: cleanly patched fair.c Hunk #2 for Android 6.6")
+print("BORE fix: cleanly patched fair.c Hunk #2 for Android 6.6 (preserving EXPORT_SYMBOL_GPL)")
 PYEOF
     fi
 
