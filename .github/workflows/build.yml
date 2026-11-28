@@ -123,6 +123,18 @@ on:
         type: boolean
         default: true
 
+      use_adios:
+        required: false
+        type: boolean
+        default: false
+      use_bore:
+        required: false
+        type: boolean
+        default: false
+      use_reflex:
+        required: false
+        type: boolean
+        default: false
 jobs:
   build-kernel:
     name: "${{ inputs.kernel_version }}.${{ inputs.display_sub || inputs.sub_level }}-${{ inputs.android_version }}-${{ inputs.os_patch_level }}-${{ inputs.ksu_variant }}"
@@ -1687,6 +1699,17 @@ jobs:
           echo "::error::Re-Kernel 集成失败"
           exit 1
 
+      - name: Apply Chagall Extra Patches (ADIOS / BORE / Reflex)
+        if: ${{ inputs.use_adios == true || inputs.use_bore == true || inputs.use_reflex == true }}
+        working-directory: ${{ env.KERNEL_ROOT }}
+        env:
+          USE_ADIOS: ${{ inputs.use_adios }}
+          USE_BORE: ${{ inputs.use_bore }}
+          USE_REFLEX: ${{ inputs.use_reflex }}
+          SKIP_INCOMPATIBLE: ${{ inputs.skip_incompatible }}
+        run: |
+          chmod +x "$GITHUB_WORKSPACE/scripts/chagall_extra_patches.sh"
+          bash "$GITHUB_WORKSPACE/scripts/chagall_extra_patches.sh"
       - name: 配置内核选项
         working-directory: ${{ env.KERNEL_ROOT }}
         run: |

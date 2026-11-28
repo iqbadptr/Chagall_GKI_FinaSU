@@ -1,0 +1,102 @@
+name: Chagall (Xiaomi 17T) - 6.6.118 FinaSU + SUSFS 2.4.0
+
+permissions:
+  contents: write
+  actions: write
+
+on:
+  workflow_dispatch:
+    inputs:
+      use_adios:
+        description: "ADIOS I/O Scheduler (Default MQ I/O)"
+        required: true
+        type: boolean
+        default: true
+      use_bore:
+        description: "BORE CPU Scheduler (Default aktif di atas EEVDF)"
+        required: true
+        type: boolean
+        default: true
+      use_reflex:
+        description: "Reflex CPUFreq Governor (Opsi saja, default tetap sugov_ext)"
+        required: true
+        type: boolean
+        default: true
+      use_bbg:
+        description: "Baseband Guard (BBG) - Proteksi partisi modem/IMEI"
+        required: true
+        type: boolean
+        default: true
+      use_net_enhance:
+        description: "BBRv3 (Default) + Network Enhance (IPSet/Qdisc/CIFS)"
+        required: true
+        type: boolean
+        default: true
+      use_zram:
+        description: "ZRAM LZ4/ZSTD Optimization"
+        required: true
+        type: boolean
+        default: true
+      use_nomount:
+        description: "NoMount Meta-Module Support"
+        required: false
+        type: boolean
+        default: true
+      use_rekernel:
+        description: "Re-Kernel (Hanya aktifkan jika pakai freezer NoActive/Freezeit)"
+        required: false
+        type: boolean
+        default: false
+      skip_incompatible:
+        description: "Auto-skip patch tambahan jika ada konflik (tidak menggagalkan build)"
+        required: true
+        type: boolean
+        default: true
+      custom_version:
+        description: "Suffix nama kernel opsional (kosongkan agar KMI murni android15-8)"
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  get-ksu-manager:
+    name: Fetch FinaSU Manager Metadata
+    uses: ./.github/workflows/get-manager.yml
+    with:
+      kernelsu_variant: FinaSU
+      build_channel: "正式 (Release)"
+
+  build-chagall-6-6-118:
+    name: "Chagall 6.6.118-android15-8 (FinaSU + SUSFS 2.4.0)"
+    needs: get-ksu-manager
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/build.yml
+    with:
+      android_version: "android15"
+      kernel_version: "6.6"
+      sub_level: "118"
+      os_patch_level: "2026-01"
+      ksu_variant: "FinaSU"
+      build_channel: "正式 (Release)"
+      ksu_commit: ${{ needs.get-ksu-manager.outputs.ksuCommit || '' }}
+      ksu_cert_size: ${{ needs.get-ksu-manager.outputs.ksuCertSize || '' }}
+      ksu_cert_hash: ${{ needs.get-ksu-manager.outputs.ksuCertHash || '' }}
+      enable_susfs: true
+      ksu_mode: "关闭"
+      use_bbg: ${{ inputs.use_bbg }}
+      use_net_enhance: ${{ inputs.use_net_enhance }}
+      use_zram: ${{ inputs.use_zram }}
+      use_nomount: ${{ inputs.use_nomount }}
+      use_rekernel: ${{ inputs.use_rekernel }}
+      use_kpm: false
+      supp_op: false
+      droidspaces: "off"
+      droidspaces_ntsync: false
+      cve_2026_43499_patch: false
+      skip_incompatible: ${{ inputs.skip_incompatible }}
+      artifact_upload_mode: "上传全部"
+      version: ${{ inputs.custom_version }}
+      build_time: ""
+      use_adios: ${{ inputs.use_adios }}
+      use_bore: ${{ inputs.use_bore }}
+      use_reflex: ${{ inputs.use_reflex }}
