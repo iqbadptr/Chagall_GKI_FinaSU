@@ -279,6 +279,41 @@ if "EXPORT_SYMBOL_GPL(idle_cpu);" not in txt and "EXPORT_SYMBOL(idle_cpu);" not 
         open(p, "w").write(txt)
         print("Reflex 6.6 fix: added EXPORT_SYMBOL_GPL(idle_cpu) in kernel/sched/core.c")
 PYEOF
+    # Backport cpufreq_get_effective_util() in kernel/sched/cpufreq_schedutil.c from Linux 6.12 to Linux 6.6
+    python3 - "$COMMON_DIR/kernel/sched/cpufreq_schedutil.c" << 'PYEOF'
+import sys, re
+p = sys.argv[1]
+txt = open(p).read()
+m = re.search(
+    r'void cpufreq_get_effective_util\(int cpu, unsigned long boost,.*?\n\}\nEXPORT_SYMBOL_GPL\(cpufreq_get_effective_util\);',
+    txt,
+    re.DOTALL,
+)
+assert m, "cpufreq_get_effective_util block not found in cpufreq_schedutil.c"
+new_fn = """void cpufreq_get_effective_util(int cpu, unsigned long boost,
+\t\t\t\tunsigned long *out_util,
+\t\t\t\tunsigned long *out_bw_min,
+\t\t\t\tunsigned long *out_bw_max)
+{
+\tstruct rq *rq = cpu_rq(cpu);
+\tunsigned long util = cpu_util_cfs_boost(cpu);
+\tunsigned long min = cpu_bw_dl(rq);
+\tunsigned long max = arch_scale_cpu_capacity(cpu);
+
+\tutil = effective_cpu_util(cpu, util, FREQUENCY_UTIL, NULL);
+\tif (boost) {
+\t\tboost = uclamp_rq_util_with(rq, boost, NULL);
+\t\tutil = max(util, boost);
+\t}
+\t*out_bw_min = min;
+\t*out_bw_max = max;
+\t*out_util = map_util_perf(util);
+}
+EXPORT_SYMBOL_GPL(cpufreq_get_effective_util);"""
+txt = txt[:m.start()] + new_fn + txt[m.end():]
+open(p, "w").write(txt)
+print("Reflex 6.6 fix: backported cpufreq_get_effective_util() in cpufreq_schedutil.c")
+PYEOF
     find "$COMMON_DIR" -name '*.orig' ! -name 'gki_defconfig.orig' -delete
     # Built-in as OPTIONAL governor only — ROM default stays sugov_ext (GKI fallback schedutil)
     cat >> "$DEFCONFIG" << 'EOF'
