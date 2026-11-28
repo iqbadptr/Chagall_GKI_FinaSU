@@ -18,7 +18,6 @@ if [ ! -d "$COMMON_DIR" ]; then
   exit 1
 fi
 
-# Ensure common/ has a git baseline so any failed optional patch can roll back cleanly
 git_checkpoint() {
   local label="$1"
   if [ -d "$COMMON_DIR/.git" ]; then
@@ -53,7 +52,6 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   echo "### Chagall Custom Patches (6.6.118)" >> "$GITHUB_STEP_SUMMARY"
 fi
 
-# Configure git user for local checkpoints inside common/
 if [ -d "$COMMON_DIR/.git" ]; then
   git -C "$COMMON_DIR" config user.name "chagall-builder" || true
   git -C "$COMMON_DIR" config user.email "builder@local" || true
@@ -62,34 +60,42 @@ fi
 git_checkpoint "before-chagall-extras"
 
 # ==============================================================================
-# 1. ADIOS I/O Scheduler (Default MQ I/O Scheduler)
+# 1. ADIOS I/O Scheduler (Linux 6.6 backport + Default MQ I/O Scheduler)
 # ==============================================================================
 if [ "$USE_ADIOS" = "true" ]; then
-  echo "=== [1/3] Applying ADIOS I/O Scheduler (Default) ==="
+  echo "=== [1/3] Applying ADIOS I/O Scheduler (6.6 compat + Default) ==="
   ADIOS_P1="$LOG_DIR/0001-adios.patch"
   ADIOS_P2="$LOG_DIR/0002-adios-default.patch"
   curl -fsSL "https://raw.githubusercontent.com/firelzrd/adios/main/patches/stable/0001-linux6.12.44-ADIOS-3.3.0.patch" -o "$ADIOS_P1"
+  curl -fsSL "https://raw.githubusercontent.com/firelzrd/adios/main/patches/stable/0001-linux6.12.44-ADIOS-3.3.0.patch" -o "$ADIOS_P1"
   curl -fsSL "https://raw.githubusercontent.com/firelzrd/adios/main/patches/0002-Make-ADIOS-the-Default-I-O-scheduler.patch" -o "$ADIOS_P2"
 
-  ADIOS_OK=true
-  if ! patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$ADIOS_P1" > "$LOG_DIR/adios_p1.log" 2>&1; then
-    echo "ADIOS patch 1 had partial mismatch, checking if block/adios.c was created..."
-    cat "$LOG_DIR/adios_p1.log"
-    if [ -f "$COMMON_DIR/block/adios.c" ]; then
-      # Clean any .rej and fix Kconfig.iosched, Makefile, elevator.c via Python
-      find "$COMMON_DIR/block" -name '*.rej' -o -name '*.orig' -delete
-      python3 - "$COMMON_DIR" << 'PYEOF'
+  patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$ADIOS_P1" > "$LOG_DIR/adios_p1.log" 2>&1 || true
+  patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$ADIOS_P2" > "$LOG_DIR/adios_p2.log" 2>&1 || true
+  find "$COMMON_DIR/block" -name '*.rej' -o -name '*.orig' -delete
+
+  if [ -f "$COMMON_DIR/block/adios.c" ]; then
+    python3 - "$COMMON_DIR" << 'PYEOF'
 import sys, os, re
 cdir = sys.argv[1]
 
-# 1) block/Makefile
-mf = os.path.join(cdir, "block/Makefile")
-txt = open(mf).read()
-if "CONFIG_MQ_IOSCHED_ADIOS" not in txt:
-    txt += "\nobj-$(CONFIG_MQ_IOSCHED_ADIOS)\t+= adios.o\n"
-    open(mf, "w").write(txt)
+# 1) Linux 6.6 compat in block/adios.c: queue_limits.features / BLK_FEAT_ROTATIONAL -> !blk_queue_nonrot(q)
+af = os.path.join(cdir, "block/adios.c")
+atxt = open(af).read()
+old_rot = "!!(q->limits.features & BLK_FEAT_ROTATIONAL)"
+if old_rot in atxt:
+    atxt = atxt.replace(old_rot, "!blk_queue_nonrot(q)")
+    open(af, "w").write(atxt)
+    print("ADIOS 6.6 fix: replaced BLK_FEAT_ROTATIONAL with !blk_queue_nonrot(q)")
 
-# 2) block/Kconfig.iosched
+# 2) Ensure block/Makefile compiles adios.o
+mf = os.path.join(cdir, "block/Makefile")
+mtxt = open(mf).read()
+if "CONFIG_MQ_IOSCHED_ADIOS" not in mtxt:
+    mtxt += "\nobj-$(CONFIG_MQ_IOSCHED_ADIOS)\t+= adios.o\n"
+    open(mf, "w").write(mtxt)
+
+# 3) Ensure block/Kconfig.iosched has MQ_IOSCHED_ADIOS & MQ_IOSCHED_DEFAULT_ADIOS
 kf = os.path.join(cdir, "block/Kconfig.iosched")
 ktxt = open(kf).read()
 if "config MQ_IOSCHED_ADIOS" not in ktxt:
@@ -111,34 +117,37 @@ config MQ_IOSCHED_DEFAULT_ADIOS
     ktxt = ktxt.replace("endmenu", block + "\nendmenu", 1)
     open(kf, "w").write(ktxt)
 
-# 3) block/elevator.c default scheduler
+# 4) Patch block/elevator.c elevator_get_default() cleanly for Linux 6.6
 ef = os.path.join(cdir, "block/elevator.c")
 etxt = open(ef).read()
 if "CONFIG_MQ_IOSCHED_DEFAULT_ADIOS" not in etxt:
-    target = 'return elevator_get(q, "mq-deadline", false);'
-    repl = '''#if defined(CONFIG_MQ_IOSCHED_DEFAULT_ADIOS)
-\treturn elevator_get(q, "adios", false);
-#else
-\treturn elevator_get(q, "mq-deadline", false);
-#endif'''
-    if target in etxt:
-        etxt = etxt.replace(target, repl, 1)
+    m = re.search(
+        r'(static struct elevator_type \*elevator_get_default\(struct request_queue \*q\)\s*\{.*?)(if\s*\(q->nr_hw_queues\s*!=\s*1.*?return\s+(elevator_(?:find_)?get)\(([^;]*?)"mq-deadline"([^;]*?)\);)',
+        etxt,
+        re.DOTALL,
+    )
+    if m:
+        fn_call = f'{m.group(3)}({m.group(4)}"adios"{m.group(5)})'
+        repl = (
+            m.group(1)
+            + "#ifdef CONFIG_MQ_IOSCHED_DEFAULT_ADIOS\n"
+            + f"\treturn {fn_call};\n"
+            + "#else\n"
+            + "\t" + m.group(2) + "\n"
+            + "#endif"
+        )
+        etxt = etxt[:m.start()] + repl + etxt[m.end():]
         open(ef, "w").write(etxt)
+        print(f"ADIOS 6.6 fix: patched elevator_get_default() using {fn_call}")
+    else:
+        print("WARNING: could not match elevator_get_default() pattern in block/elevator.c")
 PYEOF
-    else
-      ADIOS_OK=false
-    fi
-  else
-    patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$ADIOS_P2" > "$LOG_DIR/adios_p2.log" 2>&1 || true
-  fi
-
-  if [ "$ADIOS_OK" = "true" ] && [ -f "$COMMON_DIR/block/adios.c" ]; then
     cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_MQ_IOSCHED_ADIOS=y
 CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y
 EOF
     git_checkpoint "adios-applied"
-    summary_ok "ADIOS I/O Scheduler" "Enabled & set as default MQ I/O scheduler"
+    summary_ok "ADIOS I/O Scheduler" "Enabled (6.6 backport) & set as default MQ I/O scheduler"
   else
     if [ "$SKIP_INCOMPATIBLE" = "true" ]; then
       git_rollback "ADIOS I/O Scheduler"
@@ -150,36 +159,75 @@ EOF
 fi
 
 # ==============================================================================
-# 2. BORE CPU Scheduler (v5.9.6 for Linux 6.6, KMI-aware)
+# 2. BORE CPU Scheduler (v5.9.6 for Linux 6.6, Android 6.6.118 + KMI-guarded)
 # ==============================================================================
 if [ "$USE_BORE" = "true" ]; then
-  echo "=== [2/3] Applying BORE Scheduler (Linux 6.6.107 -> 6.6.118, KMI-safe) ==="
+  echo "=== [2/3] Applying BORE Scheduler v5.9.6 (Android 6.6.118, KMI-guarded) ==="
   BORE_P="$LOG_DIR/0001-bore-6.6.patch"
   curl -fsSL "https://raw.githubusercontent.com/firelzrd/bore-scheduler/53a4c1fb2a2fc62898a38dd6471c1a7551a5410c/patches/stable/linux-6.6-bore/0001-linux6.6.107-bore5.9.6.patch" -o "$BORE_P"
 
-  if patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$BORE_P" > "$LOG_DIR/bore.log" 2>&1; then
-    # Wrap BORE struct sched_entity additions with #ifndef __GENKSYMS__ to preserve MODVERSIONS CRCs
-    python3 - "$COMMON_DIR/include/linux/sched.h" << 'PYEOF'
+  patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$BORE_P" > "$LOG_DIR/bore.log" 2>&1 || true
+
+  # Check if ONLY kernel/sched/fair.c.rej exists (the known Android base_slice hunk)
+  OTHER_REJ=$(find "$COMMON_DIR" -name '*.rej' ! -path '*/kernel/sched/fair.c.rej')
+  if [ -z "$OTHER_REJ" ] && [ -f "$COMMON_DIR/kernel/sched/bore.c" ]; then
+    if [ -f "$COMMON_DIR/kernel/sched/fair.c.rej" ]; then
+      rm -f "$COMMON_DIR/kernel/sched/fair.c.rej"
+      python3 - "$COMMON_DIR/kernel/sched/fair.c" << 'PYEOF'
 import sys, re
 p = sys.argv[1]
 txt = open(p).read()
-# Protect genksyms CRC on sched_entity BORE fields
-old = """#ifdef CONFIG_SCHED_BORE
-\tu64\t\t\t\tburst_time;"""
-new = """#if defined(CONFIG_SCHED_BORE) && !defined(__GENKSYMS__)
-\tu64\t\t\t\tburst_time;"""
+
+# 1) Replace sysctl_sched_tunable_scaling
+old_scale = "unsigned int sysctl_sched_tunable_scaling = SCHED_TUNABLESCALING_LOG;"
+new_scale = """#ifdef CONFIG_SCHED_BORE
+unsigned int sysctl_sched_tunable_scaling = SCHED_TUNABLESCALING_NONE;
+#else // !CONFIG_SCHED_BORE
+unsigned int sysctl_sched_tunable_scaling = SCHED_TUNABLESCALING_LOG;
+#endif // CONFIG_SCHED_BORE"""
+assert old_scale in txt, "sysctl_sched_tunable_scaling not found"
+txt = txt.replace(old_scale, new_scale, 1)
+
+# 2) Replace sysctl_sched_base_slice + normalized_sysctl_sched_base_slice (handles 700000ULL or Android 3000000ULL)
+m = re.search(
+    r'(unsigned int sysctl_sched_base_slice\s*=\s*\d+ULL;\s*\nstatic unsigned int normalized_sysctl_sched_base_slice\s*=\s*\d+ULL;)',
+    txt,
+)
+assert m, "sysctl_sched_base_slice block not found"
+new_slice = f"""#ifdef CONFIG_SCHED_BORE
+static const unsigned int nsecs_per_tick       = 1000000000ULL / HZ;
+unsigned int sysctl_sched_min_base_slice       = CONFIG_MIN_BASE_SLICE_NS;
+__read_mostly uint sysctl_sched_base_slice     = nsecs_per_tick;
+#else // !CONFIG_SCHED_BORE
+{m.group(1)}
+#endif // CONFIG_SCHED_BORE"""
+txt = txt[:m.start()] + new_slice + txt[m.end():]
+open(p, "w").write(txt)
+print("BORE fix: cleanly patched fair.c Hunk #2 for Android 6.6")
+PYEOF
+    fi
+
+    # Guard BORE fields in struct sched_entity with !defined(__GENKSYMS__) for MODVERSIONS CRC safety
+    python3 - "$COMMON_DIR/include/linux/sched.h" << 'PYEOF'
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+old = "#ifdef CONFIG_SCHED_BORE\n\tu64\t\t\t\tburst_time;"
+new = "#if defined(CONFIG_SCHED_BORE) && !defined(__GENKSYMS__)\n\tu64\t\t\t\tburst_time;"
 if old in txt:
     txt = txt.replace(old, new, 1)
     open(p, "w").write(txt)
-    print("Wrapped BORE sched_entity fields with !defined(__GENKSYMS__)")
+    print("BORE KMI guard: wrapped sched_entity fields with !defined(__GENKSYMS__)")
 PYEOF
+
+    find "$COMMON_DIR" -name '*.orig' -delete
     cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_SCHED_BORE=y
 EOF
     git_checkpoint "bore-applied"
     summary_ok "BORE Scheduler v5.9.6" "Enabled by default (on top of EEVDF, GENKSYMS-guarded)"
   else
-    echo "BORE patch failed; saving .rej files..."
+    echo "BORE had unexpected rejects:"
     cat "$LOG_DIR/bore.log"
     find "$COMMON_DIR" -name '*.rej' -exec cp --parents {} "$LOG_DIR/" \; 2>/dev/null || true
     if [ "$SKIP_INCOMPATIBLE" = "true" ]; then
@@ -195,26 +243,43 @@ fi
 # 3. Reflex CPUFreq Governor (Optional Governor ONLY — NOT Default!)
 # ==============================================================================
 if [ "$USE_REFLEX" = "true" ]; then
-  echo "=== [3/3] Applying Reflex CPUFreq Governor (Optional, non-default) ==="
+  echo "=== [3/3] Applying Reflex CPUFreq Governor (6.6 compat, Optional non-default) ==="
   REFLEX_RAW="$LOG_DIR/0001-reflex-raw.patch"
-  REFLEX_ARM64="$LOG_DIR/0001-reflex-arm64.patch"
+  REFLEX_66="$LOG_DIR/0001-reflex-6.6-arm64.patch"
   curl -fsSL "https://raw.githubusercontent.com/firelzrd/reflex/main/patches/0001-linux6.12.74-reflex-v0.4.0.patch" -o "$REFLEX_RAW"
 
-  # Filter out x86-only hunk (arch/x86/kernel/cpu/aperfmperf.c)
-  python3 - "$REFLEX_RAW" "$REFLEX_ARM64" << 'PYEOF'
+  # Filter out:
+  # - arch/x86/* (not ARM64)
+  # - kernel/sched/cpufreq.c (cpufreq_this_cpu_can_update is already exported in Android 6.6)
+  # - kernel/sched/syscalls.c (in Linux 6.6 idle_cpu() lives in kernel/sched/core.c)
+  python3 - "$REFLEX_RAW" "$REFLEX_66" << 'PYEOF'
 import sys
 raw = open(sys.argv[1]).read()
 parts = raw.split("diff --git ")
 out = [parts[0]]
+skip_prefixes = ("a/arch/x86/", "a/kernel/sched/cpufreq.c ", "a/kernel/sched/syscalls.c ")
 for p in parts[1:]:
-    if p.startswith("a/arch/x86/"):
+    if any(p.startswith(s) for s in skip_prefixes):
         continue
     out.append("diff --git " + p)
 open(sys.argv[2], "w").write("".join(out))
 PYEOF
 
-  if patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$REFLEX_ARM64" > "$LOG_DIR/reflex.log" 2>&1; then
-    # Add as OPTIONAL governor only — keep default governor untouched (sugov_ext via MTK vendor module)
+  if patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$REFLEX_66" > "$LOG_DIR/reflex.log" 2>&1; then
+    # Export idle_cpu in kernel/sched/core.c (Linux 6.6 location) if not already exported
+    python3 - "$COMMON_DIR/kernel/sched/core.c" << 'PYEOF'
+import sys, re
+p = sys.argv[1]
+txt = open(p).read()
+if "EXPORT_SYMBOL_GPL(idle_cpu);" not in txt and "EXPORT_SYMBOL(idle_cpu);" not in txt:
+    m = re.search(r'(int idle_cpu\(int cpu\)\s*\{.*?\n\})', txt, re.DOTALL)
+    if m:
+        txt = txt[:m.end()] + "\nEXPORT_SYMBOL_GPL(idle_cpu);" + txt[m.end():]
+        open(p, "w").write(txt)
+        print("Reflex 6.6 fix: added EXPORT_SYMBOL_GPL(idle_cpu) in kernel/sched/core.c")
+PYEOF
+    find "$COMMON_DIR" -name '*.orig' -delete
+    # Built-in as OPTIONAL governor only — ROM default stays sugov_ext (GKI fallback schedutil)
     cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_CPU_FREQ_GOV_REFLEX=y
 EOF
