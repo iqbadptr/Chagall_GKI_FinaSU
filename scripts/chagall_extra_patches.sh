@@ -251,6 +251,7 @@ if [ "$USE_REFLEX" = "true" ]; then
 
   # Filter out:
   # - arch/x86/* (not ARM64)
+  # - kernel/kthread.c (kthread_bind_mask is already exported in Android 6.6)
   # - kernel/sched/cpufreq.c (cpufreq_this_cpu_can_update is already exported in Android 6.6)
   # - kernel/sched/syscalls.c (in Linux 6.6 idle_cpu() lives in kernel/sched/core.c)
   python3 - "$REFLEX_RAW" "$REFLEX_66" << 'PYEOF'
@@ -258,7 +259,7 @@ import sys
 raw = open(sys.argv[1]).read()
 parts = raw.split("diff --git ")
 out = [parts[0]]
-skip_prefixes = ("a/arch/x86/", "a/kernel/sched/cpufreq.c ", "a/kernel/sched/syscalls.c ")
+skip_prefixes = ("a/arch/x86/", "a/kernel/kthread.c ", "a/kernel/sched/cpufreq.c ", "a/kernel/sched/syscalls.c ")
 for p in parts[1:]:
     if any(p.startswith(s) for s in skip_prefixes):
         continue
