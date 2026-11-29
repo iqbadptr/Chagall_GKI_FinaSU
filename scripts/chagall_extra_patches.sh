@@ -638,17 +638,21 @@ if "CONFIG_BOEFFLA_WL_BLOCKER" not in m:
     m += "\nobj-$(CONFIG_BOEFFLA_WL_BLOCKER)\t+= boeffla_wl_blocker.o\n"
     open(mf, "w").write(m)
 
-# 3) drivers/base/power/Kconfig
-kf = os.path.join(cdir, "drivers/base/power/Kconfig")
+# 3) drivers/base/Kconfig (drivers/base/power/ has no Kconfig in Linux 6.6)
+kf = os.path.join(cdir, "drivers/base/Kconfig")
 k = open(kf).read()
 if "config BOEFFLA_WL_BLOCKER" not in k:
-    k += """
+    entry = """
 config BOEFFLA_WL_BLOCKER
 \tbool "Boeffla generic wakelock blocker"
 \tdefault y
 \thelp
 \t  Generic kernel wakelock blocker (v1.1.0) configurable via sysfs.
 """
+    if "\nendmenu" in k:
+        k = k.replace("\nendmenu", entry + "\nendmenu", 1)
+    else:
+        k += entry
     open(kf, "w").write(k)
 print("Boeffla Wakelock Blocker v1.1.0 patched cleanly")
 PYEOF
