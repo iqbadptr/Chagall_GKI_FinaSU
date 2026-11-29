@@ -8,17 +8,27 @@ on:
   workflow_dispatch:
     inputs:
       use_adios:
-        description: "ADIOS I/O Scheduler (Default MQ I/O)"
-        required: true
-        type: boolean
-        default: true
-      use_bore:
-        description: "BORE CPU Scheduler (Default aktif di atas EEVDF)"
+        description: "ADIOS v3.3.0 I/O Scheduler (Default MQ I/O)"
         required: true
         type: boolean
         default: true
       use_reflex:
         description: "Reflex CPUFreq Governor (Opsi saja, default tetap sugov_ext)"
+        required: true
+        type: boolean
+        default: true
+      use_boeffla:
+        description: "Boeffla Wakelock Blocker v1.1.0 (Hemat baterai standby)"
+        required: true
+        type: boolean
+        default: true
+      use_zram_lz4k_oplus_default:
+        description: "Set ZRAM default ke lz4k_oplus (optimal ColorOS)"
+        required: true
+        type: boolean
+        default: true
+      disable_tcp_bic:
+        description: "Matikan TCP BIC agar ColorOS tetap di BBRv3"
         required: true
         type: boolean
         default: true
@@ -33,7 +43,7 @@ on:
         type: boolean
         default: true
       use_zram:
-        description: "ZRAM LZ4/ZSTD Optimization"
+        description: "ZRAM LZ4K / LZ4KD / LZ4K_OPLUS / ZSTD"
         required: true
         type: boolean
         default: true
@@ -42,6 +52,11 @@ on:
         required: false
         type: boolean
         default: true
+      use_bore:
+        description: "BORE CPU Scheduler (Eksperimental - OFF untuk daily stabil MTK)"
+        required: false
+        type: boolean
+        default: false
       use_rekernel:
         description: "Re-Kernel (Hanya aktifkan jika pakai freezer NoActive/Freezeit)"
         required: false
@@ -67,7 +82,7 @@ jobs:
       build_channel: "正式 (Release)"
 
   build-chagall-6-6-118:
-    name: "Chagall 6.6.118-android15-8 (FinaSU + SUSFS 2.4.0)"
+    name: "Chagall 6.6.118-android15-8 Final Daily (FinaSU + SUSFS 2.4.0)"
     needs: get-ksu-manager
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/build.yml
@@ -100,3 +115,6 @@ jobs:
       use_adios: ${{ inputs.use_adios }}
       use_bore: ${{ inputs.use_bore }}
       use_reflex: ${{ inputs.use_reflex }}
+      use_boeffla: ${{ inputs.use_boeffla }}
+      use_zram_lz4k_oplus_default: ${{ inputs.use_zram_lz4k_oplus_default }}
+      disable_tcp_bic: ${{ inputs.disable_tcp_bic }}

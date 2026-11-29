@@ -135,6 +135,18 @@ on:
         required: false
         type: boolean
         default: false
+      use_boeffla:
+        required: false
+        type: boolean
+        default: false
+      use_zram_lz4k_oplus_default:
+        required: false
+        type: boolean
+        default: false
+      disable_tcp_bic:
+        required: false
+        type: boolean
+        default: false
 jobs:
   build-kernel:
     name: "${{ inputs.kernel_version }}.${{ inputs.display_sub || inputs.sub_level }}-${{ inputs.android_version }}-${{ inputs.os_patch_level }}-${{ inputs.ksu_variant }}"
@@ -1699,13 +1711,16 @@ jobs:
           echo "::error::Re-Kernel 集成失败"
           exit 1
 
-      - name: Apply Chagall Extra Patches (ADIOS / BORE / Reflex)
-        if: ${{ inputs.use_adios == true || inputs.use_bore == true || inputs.use_reflex == true }}
+      - name: Apply Chagall Extra Patches (ADIOS / BORE / Reflex / Boeffla / Daily Cleanups)
+        if: ${{ inputs.use_adios == true || inputs.use_bore == true || inputs.use_reflex == true || inputs.use_boeffla == true || inputs.use_zram_lz4k_oplus_default == true || inputs.disable_tcp_bic == true }}
         working-directory: ${{ env.KERNEL_ROOT }}
         env:
           USE_ADIOS: ${{ inputs.use_adios }}
           USE_BORE: ${{ inputs.use_bore }}
           USE_REFLEX: ${{ inputs.use_reflex }}
+          USE_BOEFFLA: ${{ inputs.use_boeffla }}
+          USE_ZRAM_LZ4K_OPLUS_DEFAULT: ${{ inputs.use_zram_lz4k_oplus_default }}
+          DISABLE_TCP_BIC: ${{ inputs.disable_tcp_bic }}
           SKIP_INCOMPATIBLE: ${{ inputs.skip_incompatible }}
         run: |
           chmod +x "$GITHUB_WORKSPACE/scripts/chagall_extra_patches.sh"
@@ -2112,16 +2127,22 @@ jobs:
         run: |
           gzip -n -k -f -9 ./Image > ./Image.gz
 
+          AVB_CHAGALL_PROPS=(
+            --prop "com.android.build.boot.os_version:15"
+            --prop "com.android.build.boot.fingerprint:alps/hal_mgvi_64_64only_armv82/mgvi_64_64only_armv82:15/AP3A.240905.015.A2/OS4.0.7.1.XPTEU:user/release-keys"
+            --prop "com.android.build.boot.security_patch:2026-10-01"
+          )
+
           $MKBOOTIMG --header_version 4 --kernel Image --output boot.img
-          $AVBTOOL add_hash_footer --partition_name boot --partition_size $((64 * 1024 * 1024)) --image boot.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
+          $AVBTOOL add_hash_footer --partition_name boot --partition_size $((64 * 1024 * 1024)) --image boot.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH "${AVB_CHAGALL_PROPS[@]}"
           cp ./boot.img ../${{ inputs.android_version }}-${{ inputs.kernel_version }}.${NAME_SUBLEVEL}-${{ inputs.os_patch_level }}-boot.img
 
           $MKBOOTIMG --header_version 4 --kernel Image.gz --output boot-gz.img
-          $AVBTOOL add_hash_footer --partition_name boot --partition_size $((64 * 1024 * 1024)) --image boot-gz.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
+          $AVBTOOL add_hash_footer --partition_name boot --partition_size $((64 * 1024 * 1024)) --image boot-gz.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH "${AVB_CHAGALL_PROPS[@]}"
           cp ./boot-gz.img ../${{ inputs.android_version }}-${{ inputs.kernel_version }}.${NAME_SUBLEVEL}-${{ inputs.os_patch_level }}-boot-gz.img
 
           $MKBOOTIMG --header_version 4 --kernel Image.lz4 --output boot-lz4.img
-          $AVBTOOL add_hash_footer --partition_name boot --partition_size $((64 * 1024 * 1024)) --image boot-lz4.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH
+          $AVBTOOL add_hash_footer --partition_name boot --partition_size $((64 * 1024 * 1024)) --image boot-lz4.img --algorithm SHA256_RSA2048 --key $BOOT_SIGN_KEY_PATH "${AVB_CHAGALL_PROPS[@]}"
           cp ./boot-lz4.img ../${{ inputs.android_version }}-${{ inputs.kernel_version }}.${NAME_SUBLEVEL}-${{ inputs.os_patch_level }}-boot-lz4.img
 
       - name: 收集补丁冲突文件
