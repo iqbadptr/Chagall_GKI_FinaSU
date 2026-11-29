@@ -5,8 +5,11 @@ set -euo pipefail
 # Runs inside $KERNEL_ROOT (expects common/ and $DEFCONFIG)
 
 USE_ADIOS="${USE_ADIOS:-true}"
-USE_BORE="${USE_BORE:-true}"
+USE_BORE="${USE_BORE:-false}"
 USE_REFLEX="${USE_REFLEX:-true}"
+USE_BOEFFLA="${USE_BOEFFLA:-true}"
+USE_ZRAM_LZ4K_OPLUS_DEFAULT="${USE_ZRAM_LZ4K_OPLUS_DEFAULT:-true}"
+DISABLE_TCP_BIC="${DISABLE_TCP_BIC:-true}"
 SKIP_INCOMPATIBLE="${SKIP_INCOMPATIBLE:-true}"
 
 COMMON_DIR="${KERNEL_ROOT}/common"
@@ -415,6 +418,274 @@ EOF
       exit 1
     fi
   fi
+fi
+
+# ==============================================================================
+# 4. Boeffla Wakelock Blocker v1.1.0 (100% KMI-safe, Linux 6.6)
+# ==============================================================================
+if [ "$USE_BOEFFLA" = "true" ]; then
+  echo "=== [4/6] Applying Boeffla Wakelock Blocker v1.1.0 ==="
+  cat > "$COMMON_DIR/drivers/base/power/boeffla_wl_blocker.h" << 'EOF'
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef _BOEFFLA_WL_BLOCKER_H
+#define _BOEFFLA_WL_BLOCKER_H
+
+#define BOEFFLA_WL_BLOCKER_VERSION	"1.1.0"
+#define LIST_WL_DEFAULT			""
+#define LENGTH_LIST_WL			1024
+#define LENGTH_LIST_WL_DEFAULT		256
+#define LENGTH_LIST_WL_SEARCH		(LENGTH_LIST_WL + LENGTH_LIST_WL_DEFAULT + 5)
+
+struct wakeup_source;
+bool check_for_wl_block(struct wakeup_source *ws);
+
+#endif /* _BOEFFLA_WL_BLOCKER_H */
+EOF
+
+  cat > "$COMMON_DIR/drivers/base/power/boeffla_wl_blocker.c" << 'EOF'
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Generic Wakelock Blocker (Boeffla Wakelock Blocker v1.1.0)
+ * Adapted cleanly for Android GKI Linux 6.6 (KMI-safe).
+ */
+
+#include <linux/module.h>
+#include <linux/kobject.h>
+#include <linux/sysfs.h>
+#include <linux/device.h>
+#include <linux/miscdevice.h>
+#include <linux/pm_wakeup.h>
+#include <linux/string.h>
+#include <linux/spinlock.h>
+#include "boeffla_wl_blocker.h"
+
+static char list_wl[LENGTH_LIST_WL] = {0};
+static char list_wl_default[LENGTH_LIST_WL_DEFAULT] = LIST_WL_DEFAULT;
+static char list_wl_search[LENGTH_LIST_WL_SEARCH] = {0};
+static bool wl_blocker_active;
+static DEFINE_SPINLOCK(wl_blocker_lock);
+
+static void build_search_string_locked(void)
+{
+	memset(list_wl_search, 0, sizeof(list_wl_search));
+	strscpy(list_wl_search, ";", sizeof(list_wl_search));
+
+	if (list_wl[0] != '\0') {
+		strlcat(list_wl_search, list_wl, sizeof(list_wl_search));
+		strlcat(list_wl_search, ";", sizeof(list_wl_search));
+	}
+	if (list_wl_default[0] != '\0') {
+		strlcat(list_wl_search, list_wl_default, sizeof(list_wl_search));
+		strlcat(list_wl_search, ";", sizeof(list_wl_search));
+	}
+
+	wl_blocker_active = (strlen(list_wl_search) > 1);
+}
+
+bool check_for_wl_block(struct wakeup_source *ws)
+{
+	unsigned long flags;
+	char needle[128];
+	bool blocked = false;
+
+	if (!wl_blocker_active || !ws || !ws->name || ws->name[0] == '\0')
+		return false;
+
+	scnprintf(needle, sizeof(needle), ";%s;", ws->name);
+
+	spin_lock_irqsave(&wl_blocker_lock, flags);
+	if (wl_blocker_active && strstr(list_wl_search, needle))
+		blocked = true;
+	spin_unlock_irqrestore(&wl_blocker_lock, flags);
+
+	return blocked;
+}
+
+static ssize_t wakelock_blocker_show(struct device *dev,
+				     struct device_attribute *attr, char *buf)
+{
+	unsigned long flags;
+	ssize_t ret;
+
+	spin_lock_irqsave(&wl_blocker_lock, flags);
+	ret = sysfs_emit(buf, "%s\n", list_wl);
+	spin_unlock_irqrestore(&wl_blocker_lock, flags);
+	return ret;
+}
+
+static ssize_t wakelock_blocker_store(struct device *dev,
+				      struct device_attribute *attr,
+				      const char *buf, size_t n)
+{
+	unsigned long flags;
+	size_t len = n;
+
+	if (len >= LENGTH_LIST_WL)
+		return -EINVAL;
+
+	while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
+		len--;
+
+	spin_lock_irqsave(&wl_blocker_lock, flags);
+	memcpy(list_wl, buf, len);
+	list_wl[len] = '\0';
+	build_search_string_locked();
+	spin_unlock_irqrestore(&wl_blocker_lock, flags);
+
+	return n;
+}
+
+static ssize_t wakelock_blocker_default_show(struct device *dev,
+					     struct device_attribute *attr, char *buf)
+{
+	unsigned long flags;
+	ssize_t ret;
+
+	spin_lock_irqsave(&wl_blocker_lock, flags);
+	ret = sysfs_emit(buf, "%s\n", list_wl_default);
+	spin_unlock_irqrestore(&wl_blocker_lock, flags);
+	return ret;
+}
+
+static ssize_t wakelock_blocker_default_store(struct device *dev,
+					      struct device_attribute *attr,
+					      const char *buf, size_t n)
+{
+	unsigned long flags;
+	size_t len = n;
+
+	if (len >= LENGTH_LIST_WL_DEFAULT)
+		return -EINVAL;
+
+	while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
+		len--;
+
+	spin_lock_irqsave(&wl_blocker_lock, flags);
+	memcpy(list_wl_default, buf, len);
+	list_wl_default[len] = '\0';
+	build_search_string_locked();
+	spin_unlock_irqrestore(&wl_blocker_lock, flags);
+
+	return n;
+}
+
+static ssize_t version_show(struct device *dev,
+			    struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%s\n", BOEFFLA_WL_BLOCKER_VERSION);
+}
+
+static DEVICE_ATTR_RW(wakelock_blocker);
+static DEVICE_ATTR_RW(wakelock_blocker_default);
+static DEVICE_ATTR_RO(version);
+
+static struct attribute *boeffla_wl_blocker_attrs[] = {
+	&dev_attr_wakelock_blocker.attr,
+	&dev_attr_wakelock_blocker_default.attr,
+	&dev_attr_version.attr,
+	NULL,
+};
+
+static const struct attribute_group boeffla_wl_blocker_attr_group = {
+	.attrs = boeffla_wl_blocker_attrs,
+};
+
+static struct miscdevice boeffla_wl_blocker_device = {
+	.minor = MISC_DYNAMIC_MINOR,
+	.name = "boeffla_wakelock_blocker",
+};
+
+static int __init boeffla_wl_blocker_init(void)
+{
+	int ret;
+
+	ret = misc_register(&boeffla_wl_blocker_device);
+	if (ret)
+		return ret;
+
+	ret = sysfs_create_group(&boeffla_wl_blocker_device.this_device->kobj,
+				 &boeffla_wl_blocker_attr_group);
+	if (ret) {
+		misc_deregister(&boeffla_wl_blocker_device);
+		return ret;
+	}
+
+	build_search_string_locked();
+	return 0;
+}
+device_initcall(boeffla_wl_blocker_init);
+EOF
+
+  python3 - "$COMMON_DIR" << 'PYEOF'
+import sys, os
+cdir = sys.argv[1]
+
+# 1) Hook drivers/base/power/wakeup.c
+wf = os.path.join(cdir, "drivers/base/power/wakeup.c")
+w = open(wf).read()
+if "boeffla_wl_blocker.h" not in w:
+    w = w.replace('#include "power.h"', '#include "power.h"\n#ifdef CONFIG_BOEFFLA_WL_BLOCKER\n#include "boeffla_wl_blocker.h"\n#endif', 1)
+    anchor = '\tif (WARN_ONCE(wakeup_source_not_registered(ws),\n\t\t\t"unregistered wakeup source\\n"))\n\t\treturn;'
+    assert anchor in w, "wakeup_source_activate anchor not found in wakeup.c"
+    hook = anchor + '\n\n#ifdef CONFIG_BOEFFLA_WL_BLOCKER\n\tif (check_for_wl_block(ws))\n\t\treturn;\n#endif'
+    w = w.replace(anchor, hook, 1)
+    open(wf, "w").write(w)
+
+# 2) drivers/base/power/Makefile
+mf = os.path.join(cdir, "drivers/base/power/Makefile")
+m = open(mf).read()
+if "CONFIG_BOEFFLA_WL_BLOCKER" not in m:
+    m += "\nobj-$(CONFIG_BOEFFLA_WL_BLOCKER)\t+= boeffla_wl_blocker.o\n"
+    open(mf, "w").write(m)
+
+# 3) drivers/base/power/Kconfig
+kf = os.path.join(cdir, "drivers/base/power/Kconfig")
+k = open(kf).read()
+if "config BOEFFLA_WL_BLOCKER" not in k:
+    k += """
+config BOEFFLA_WL_BLOCKER
+\tbool "Boeffla generic wakelock blocker"
+\tdefault y
+\thelp
+\t  Generic kernel wakelock blocker (v1.1.0) configurable via sysfs.
+"""
+    open(kf, "w").write(k)
+print("Boeffla Wakelock Blocker v1.1.0 patched cleanly")
+PYEOF
+
+  cat >> "$DEFCONFIG" << 'EOF'
+CONFIG_BOEFFLA_WL_BLOCKER=y
+EOF
+  git_checkpoint "boeffla-applied"
+  summary_ok "Boeffla Wakelock Blocker v1.1.0" "Enabled (sysfs /sys/class/misc/boeffla_wakelock_blocker)"
+fi
+
+# ==============================================================================
+# 5. Set ZRAM Default Compressor -> lz4k_oplus (optimal for ColorOS)
+# ==============================================================================
+if [ "$USE_ZRAM_LZ4K_OPLUS_DEFAULT" = "true" ]; then
+  echo "=== [5/6] Setting ZRAM default compressor to lz4k_oplus ==="
+  if grep -Rqs "CONFIG_ZRAM_DEF_COMP_LZ4K_OPLUS" "$COMMON_DIR/drivers/block/zram" 2>/dev/null || grep -Rqs "ZRAM_DEF_COMP_LZ4K_OPLUS" "$COMMON_DIR/drivers/block/zram" 2>/dev/null; then
+    sed -i '/^CONFIG_ZRAM_DEF_COMP/d' "$DEFCONFIG"
+    cat >> "$DEFCONFIG" << 'EOF'
+# CONFIG_ZRAM_DEF_COMP_LZO is not set
+CONFIG_ZRAM_DEF_COMP_LZ4K_OPLUS=y
+CONFIG_ZRAM_DEF_COMP="lz4k_oplus"
+EOF
+    summary_ok "ZRAM Default Compressor" "Set default to lz4k_oplus"
+  else
+    echo "::warning::ZRAM_DEF_COMP_LZ4K_OPLUS Kconfig option not found; keeping lz4k_oplus available"
+  fi
+fi
+
+# ==============================================================================
+# 6. Disable TCP BIC so ColorOS init cannot override BBRv3 -> bic
+# ==============================================================================
+if [ "$DISABLE_TCP_BIC" = "true" ]; then
+  echo "=== [6/6] Disabling CONFIG_TCP_CONG_BIC so BBRv3 stays active ==="
+  sed -i '/^CONFIG_TCP_CONG_BIC=y/d' "$DEFCONFIG"
+  echo "# CONFIG_TCP_CONG_BIC is not set" >> "$DEFCONFIG"
+  summary_ok "TCP BBRv3 Lock" "Disabled CONFIG_TCP_CONG_BIC so ColorOS stays on bbr3"
 fi
 
 echo "=== Chagall Extra Patches Step Finished ==="
