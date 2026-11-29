@@ -208,17 +208,97 @@ print("BORE fix: cleanly patched fair.c Hunk #2 for Android 6.6 (preserving EXPO
 PYEOF
     fi
 
-    # Guard BORE fields in struct sched_entity with !defined(__GENKSYMS__) for MODVERSIONS CRC safety
-    python3 - "$COMMON_DIR/include/linux/sched.h" << 'PYEOF'
-import sys
-p = sys.argv[1]
-txt = open(p).read()
-old = "#ifdef CONFIG_SCHED_BORE\n\tu64\t\t\t\tburst_time;"
-new = "#if defined(CONFIG_SCHED_BORE) && !defined(__GENKSYMS__)\n\tu64\t\t\t\tburst_time;"
-if old in txt:
-    txt = txt.replace(old, new, 1)
-    open(p, "w").write(txt)
-    print("BORE KMI guard: wrapped sched_entity fields with !defined(__GENKSYMS__)")
+    # ZERO-BYTE-SHIFT KMI-SAFE BORE v5.9.6:
+    # 1) Remove inline BORE fields from the middle of struct sched_entity (which shifts offsets & panics MTK modules!)
+    # 2) Place burst_time + 4x u8 penalties inside struct sched_entity ANDROID_KABI_RESERVE(1..2) (16 bytes, 0 shift)
+    # 3) Place child_burst + group_burst (48 bytes) inside struct task_struct ANDROID_KABI_RESERVE(3..8) (48 bytes, 0 shift)
+    # 4) Update kernel/sched/bore.c to reference p->child_burst / p->group_burst instead of p->se.child_burst / p->se.group_burst
+    python3 - "$COMMON_DIR" << 'PYEOF'
+import sys, os, re
+cdir = sys.argv[1]
+
+# --- A) Patch include/linux/sched.h ---
+sh_path = os.path.join(cdir, "include/linux/sched.h")
+sh = open(sh_path).read()
+
+# 1. Remove the inline BORE block that patch inserted in the middle of struct sched_entity
+mid_block = re.search(
+    r'\n#ifdef CONFIG_SCHED_BORE\n\tu64\s+burst_time;.*?\n#endif // CONFIG_SCHED_BORE\n',
+    sh,
+    re.DOTALL,
+)
+assert mid_block, "Could not find inline BORE block inside struct sched_entity"
+sh = sh[:mid_block.start()] + "\n" + sh[mid_block.end():]
+
+# 2. Place burst_time & burst penalties into struct sched_entity ANDROID_KABI_RESERVE(1..2)
+se_kabi_old = "\tANDROID_KABI_RESERVE(1);\n\tANDROID_KABI_RESERVE(2);\n\tANDROID_KABI_RESERVE(3);\n\tANDROID_KABI_RESERVE(4);\n};"
+se_kabi_new = """#ifdef CONFIG_SCHED_BORE
+\tANDROID_KABI_USE(1, u64 burst_time);
+\tANDROID_KABI_USE(2, struct {
+\t\tu8 prev_burst_penalty;
+\t\tu8 curr_burst_penalty;
+\t\tu8 burst_penalty;
+\t\tu8 burst_score;
+\t});
+#else
+\tANDROID_KABI_RESERVE(1);
+\tANDROID_KABI_RESERVE(2);
+#endif
+\tANDROID_KABI_RESERVE(3);
+\tANDROID_KABI_RESERVE(4);
+};"""
+assert se_kabi_old in sh, "Could not find ANDROID_KABI_RESERVE(1..4) in struct sched_entity"
+sh = sh.replace(se_kabi_old, se_kabi_new, 1)
+
+# 3. Place child_burst & group_burst (2 * 24 = 48 bytes) into struct task_struct ANDROID_KABI_RESERVE(3..8) (6 * 8 = 48 bytes)
+ts_kabi_old = (
+    "\tANDROID_KABI_RESERVE(3);\n"
+    "\tANDROID_KABI_RESERVE(4);\n"
+    "\tANDROID_KABI_RESERVE(5);\n"
+    "\tANDROID_KABI_RESERVE(6);\n"
+    "\tANDROID_KABI_RESERVE(7);\n"
+    "\tANDROID_KABI_RESERVE(8);"
+)
+ts_kabi_new = """#if defined(CONFIG_SCHED_BORE) && !defined(__GENKSYMS__)
+\tunion {
+\t\tstruct {
+\t\t\tu64 _kabi_bore_pad3;
+\t\t\tu64 _kabi_bore_pad4;
+\t\t\tu64 _kabi_bore_pad5;
+\t\t\tu64 _kabi_bore_pad6;
+\t\t\tu64 _kabi_bore_pad7;
+\t\t\tu64 _kabi_bore_pad8;
+\t\t};
+\t\tstruct {
+\t\t\tstruct sched_burst_cache child_burst;
+\t\t\tstruct sched_burst_cache group_burst;
+\t\t};
+\t};
+#else
+\tANDROID_KABI_RESERVE(3);
+\tANDROID_KABI_RESERVE(4);
+\tANDROID_KABI_RESERVE(5);
+\tANDROID_KABI_RESERVE(6);
+\tANDROID_KABI_RESERVE(7);
+\tANDROID_KABI_RESERVE(8);
+#endif"""
+assert ts_kabi_old in sh, "Could not find ANDROID_KABI_RESERVE(3..8) in struct task_struct"
+sh = sh.replace(ts_kabi_old, ts_kabi_new, 1)
+
+open(sh_path, "w").write(sh)
+print("BORE KMI-safe: relocated all BORE fields into ANDROID_KABI_RESERVE (0 byte shift!)")
+
+# --- B) Update kernel/sched/bore.c to access child_burst/group_burst on task_struct ---
+bc_path = os.path.join(cdir, "kernel/sched/bore.c")
+bc = open(bc_path).read()
+bc = bc.replace(".se.child_burst", ".child_burst")
+bc = bc.replace(".se.group_burst", ".group_burst")
+bc = bc.replace("se->child_burst", "p->child_burst")
+bc = bc.replace("se->group_burst", "p->group_burst")
+# Compile-time safety check that struct sched_burst_cache fits in 24 bytes (so 2x = 48 bytes <= 6 KABI slots)
+bc += "\nstatic_assert(sizeof(struct sched_burst_cache) <= 24, \"sched_burst_cache exceeds 24-byte KABI budget\");\n"
+open(bc_path, "w").write(bc)
+print("BORE KMI-safe: updated kernel/sched/bore.c + added static_assert")
 PYEOF
 
     find "$COMMON_DIR" -name '*.orig' ! -name 'gki_defconfig.orig' -delete
