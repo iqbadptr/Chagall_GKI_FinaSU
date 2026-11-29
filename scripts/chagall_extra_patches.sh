@@ -291,6 +291,8 @@ print("BORE KMI-safe: relocated all BORE fields into ANDROID_KABI_RESERVE (0 byt
 # --- B) Update kernel/sched/bore.c to access child_burst/group_burst on task_struct ---
 bc_path = os.path.join(cdir, "kernel/sched/bore.c")
 bc = open(bc_path).read()
+bc = bc.replace("->se.child_burst", "->child_burst")
+bc = bc.replace("->se.group_burst", "->group_burst")
 bc = bc.replace(".se.child_burst", ".child_burst")
 bc = bc.replace(".se.group_burst", ".group_burst")
 bc = bc.replace("se->child_burst", "p->child_burst")
