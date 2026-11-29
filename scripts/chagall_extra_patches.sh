@@ -692,4 +692,28 @@ if [ "$DISABLE_TCP_BIC" = "true" ]; then
   summary_ok "TCP BBRv3 Lock" "Disabled CONFIG_TCP_CONG_BIC so ColorOS stays on bbr3"
 fi
 
+# ==============================================================================
+# 7. Fix FinaSU v1.8.0 -Werror,-Wunused-variable in feature/selinux_hide.c
+# ==============================================================================
+for shc in "$COMMON_DIR/drivers/kernelsu/feature/selinux_hide.c" "$KERNEL_ROOT/KernelSU/kernel/feature/selinux_hide.c"; do
+  if [ -f "$shc" ]; then
+    python3 - "$shc" << 'PYEOF'
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+changed = False
+for sym in ("cap_capable_fn", "audit_log_n_untrustedstring_fn", "security_validate_transition_fn"):
+    for prefix in ("static int (*", "static void (*"):
+        old = f"{prefix}{sym}"
+        new = f"static __maybe_unused {prefix[7:]}{sym}"
+        if old in txt and f"__maybe_unused {prefix[7:]}{sym}" not in txt:
+            txt = txt.replace(old, new)
+            changed = True
+if changed:
+    open(p, "w").write(txt)
+    print(f"FinaSU v1.8.0 fix: marked unused fn pointers __maybe_unused in {p}")
+PYEOF
+  fi
+done
+
 echo "=== Chagall Extra Patches Step Finished ==="
