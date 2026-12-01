@@ -311,15 +311,20 @@ bc = bc.replace("se->group_burst", "p->group_burst")
 bc += "\nstatic_assert(sizeof(struct sched_burst_cache) <= 24, \"sched_burst_cache exceeds 24-byte KABI budget\");\n"
 open(bc_path, "w").write(bc)
 
-# --- C) Move SCHED_FEAT(PLACE_REL_DEADLINE, true) to the end of kernel/sched/features.h so existing bit indices do not shift ---
+# --- C) Keep kernel/sched/features.h 100% STOCK so __SCHED_FEAT_NR & sched_feat_keys[] CRC stay identical for cpufreq_sugov_ext.ko! ---
+# Instead of adding PLACE_REL_DEADLINE to features.h (which changes sched_feat_keys[] array length & KMI CRC),
+# remove it from features.h and replace sched_feat(PLACE_REL_DEADLINE) with true in fair.c!
 fh_path = os.path.join(cdir, "kernel/sched/features.h")
 fh = open(fh_path).read()
-feat_line = "SCHED_FEAT(PLACE_REL_DEADLINE, true)\n"
-if feat_line in fh:
-    fh = fh.replace(feat_line, "", 1)
-    fh = fh.rstrip() + "\n\n/* BORE: appended at end to preserve stock SCHED_FEAT bit indices */\n" + feat_line
-    open(fh_path, "w").write(fh)
-    print("BORE KMI-safe: moved PLACE_REL_DEADLINE to end of kernel/sched/features.h")
+fh = fh.replace("/*\n * Preserve relative virtual deadline on 'migration'.\n */\nSCHED_FEAT(PLACE_REL_DEADLINE, true)\n", "")
+fh = fh.replace("SCHED_FEAT(PLACE_REL_DEADLINE, true)\n", "")
+open(fh_path, "w").write(fh)
+
+fair_path = os.path.join(cdir, "kernel/sched/fair.c")
+fair_txt = open(fair_path).read()
+fair_txt = fair_txt.replace("sched_feat(PLACE_REL_DEADLINE)", "true")
+open(fair_path, "w").write(fair_txt)
+print("BORE KMI-safe: preserved stock features.h & sched_feat_keys[] CRC for cpufreq_sugov_ext.ko!")
 
 print("BORE KMI-safe: updated kernel/sched/bore.c + sched.h (on_rq preserved!) + added static_assert")
 PYEOF
