@@ -93,7 +93,7 @@ jobs:
       os_patch_level: "2026-01"
       ksu_variant: "FinaSU"
       build_channel: "正式 (Release)"
-      ksu_commit: ${{ needs.get-ksu-manager.outputs.ksuCommit || 'a5d5e2fba01986ef2036bdd44b209034c880c728' }}
+      ksu_commit: ${{ needs.get-ksu-manager.outputs.ksuCommit || '652b7bc0849deb2ac49d84a208823cae72f338d3' }}
       ksu_cert_size: ${{ needs.get-ksu-manager.outputs.ksuCertSize || '0x02cc' }}
       ksu_cert_hash: ${{ needs.get-ksu-manager.outputs.ksuCertHash || '2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458' }}
       enable_susfs: true
