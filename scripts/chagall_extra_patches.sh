@@ -224,7 +224,13 @@ cdir = sys.argv[1]
 sh_path = os.path.join(cdir, "include/linux/sched.h")
 sh = open(sh_path).read()
 
-# 1. Remove the inline BORE block that patch inserted in the middle of struct sched_entity
+# 1. Restore stock 'unsigned int on_rq;' (CRITICAL: changing it to unsigned char + rel_deadline breaks MTK 32-bit on_rq reads & KMI CRC!)
+on_rq_bore = "\tunsigned char\t\t\ton_rq;\n\tunsigned char\t\t\trel_deadline;"
+on_rq_stock = "\tunsigned int\t\t\ton_rq;"
+assert on_rq_bore in sh, "Could not find BORE on_rq/rel_deadline replacement in struct sched_entity"
+sh = sh.replace(on_rq_bore, on_rq_stock, 1)
+
+# 2. Remove the inline BORE block that patch inserted in the middle of struct sched_entity
 mid_block = re.search(
     r'\n#ifdef CONFIG_SCHED_BORE\n\tu64\s+burst_time;.*?\n#endif // CONFIG_SCHED_BORE\n',
     sh,
@@ -233,7 +239,7 @@ mid_block = re.search(
 assert mid_block, "Could not find inline BORE block inside struct sched_entity"
 sh = sh[:mid_block.start()] + "\n" + sh[mid_block.end():]
 
-# 2. Place burst_time & burst penalties into struct sched_entity ANDROID_KABI_RESERVE(1..2)
+# 3. Place burst_time & burst penalties + rel_deadline into struct sched_entity ANDROID_KABI_RESERVE(1..2)
 se_kabi_old = "\tANDROID_KABI_RESERVE(1);\n\tANDROID_KABI_RESERVE(2);\n\tANDROID_KABI_RESERVE(3);\n\tANDROID_KABI_RESERVE(4);\n};"
 se_kabi_new = """#ifdef CONFIG_SCHED_BORE
 \tANDROID_KABI_USE(1, u64 burst_time);
@@ -242,6 +248,7 @@ se_kabi_new = """#ifdef CONFIG_SCHED_BORE
 \t\tu8 curr_burst_penalty;
 \t\tu8 burst_penalty;
 \t\tu8 burst_score;
+\t\tu8 rel_deadline;
 \t});
 #else
 \tANDROID_KABI_RESERVE(1);
@@ -303,7 +310,18 @@ bc = bc.replace("se->group_burst", "p->group_burst")
 # Compile-time safety check that struct sched_burst_cache fits in 24 bytes (so 2x = 48 bytes <= 6 KABI slots)
 bc += "\nstatic_assert(sizeof(struct sched_burst_cache) <= 24, \"sched_burst_cache exceeds 24-byte KABI budget\");\n"
 open(bc_path, "w").write(bc)
-print("BORE KMI-safe: updated kernel/sched/bore.c + added static_assert")
+
+# --- C) Move SCHED_FEAT(PLACE_REL_DEADLINE, true) to the end of kernel/sched/features.h so existing bit indices do not shift ---
+fh_path = os.path.join(cdir, "kernel/sched/features.h")
+fh = open(fh_path).read()
+feat_line = "SCHED_FEAT(PLACE_REL_DEADLINE, true)\n"
+if feat_line in fh:
+    fh = fh.replace(feat_line, "", 1)
+    fh = fh.rstrip() + "\n\n/* BORE: appended at end to preserve stock SCHED_FEAT bit indices */\n" + feat_line
+    open(fh_path, "w").write(fh)
+    print("BORE KMI-safe: moved PLACE_REL_DEADLINE to end of kernel/sched/features.h")
+
+print("BORE KMI-safe: updated kernel/sched/bore.c + sched.h (on_rq preserved!) + added static_assert")
 PYEOF
 
     find "$COMMON_DIR" -name '*.orig' ! -name 'gki_defconfig.orig' -delete
