@@ -120,11 +120,13 @@ config MQ_IOSCHED_DEFAULT_ADIOS
     open(kf, "w").write(ktxt)
 
 # 4) Patch block/elevator.c elevator_get_default() cleanly for Linux 6.6
+# Place CONFIG_MQ_IOSCHED_DEFAULT_ADIOS BEFORE BLK_MQ_F_NO_SCHED_BY_DEFAULT so UFS sd* defaults to adios on first boot
+# (virtual devices dm-*/loop*/zram0 use BLK_MQ_F_NO_SCHED and never enter elevator_get_default, so they stay none safely)
 ef = os.path.join(cdir, "block/elevator.c")
 etxt = open(ef).read()
 if "CONFIG_MQ_IOSCHED_DEFAULT_ADIOS" not in etxt:
     m = re.search(
-        r'(static struct elevator_type \*elevator_get_default\(struct request_queue \*q\)\s*\{.*?)(if\s*\(q->nr_hw_queues\s*!=\s*1.*?return\s+(elevator_(?:find_)?get)\(([^;]*?)"mq-deadline"([^;]*?)\);)',
+        r'(static struct elevator_type \*elevator_get_default\(struct request_queue \*q\)\s*\{\n)(.*?return\s+(elevator_(?:find_)?get)\(([^;]*?)"mq-deadline"([^;]*?)\);)',
         etxt,
         re.DOTALL,
     )
@@ -135,12 +137,12 @@ if "CONFIG_MQ_IOSCHED_DEFAULT_ADIOS" not in etxt:
             + "#ifdef CONFIG_MQ_IOSCHED_DEFAULT_ADIOS\n"
             + f"\treturn {fn_call};\n"
             + "#else\n"
-            + "\t" + m.group(2) + "\n"
+            + m.group(2) + "\n"
             + "#endif"
         )
         etxt = etxt[:m.start()] + repl + etxt[m.end():]
         open(ef, "w").write(etxt)
-        print(f"ADIOS 6.6 fix: patched elevator_get_default() using {fn_call}")
+        print(f"ADIOS 6.6 fix: patched elevator_get_default() BEFORE NO_SCHED_BY_DEFAULT using {fn_call}")
     else:
         print("WARNING: could not match elevator_get_default() pattern in block/elevator.c")
 PYEOF
@@ -688,10 +690,10 @@ EOF
 fi
 
 # ==============================================================================
-# 5. Set ZRAM Default Compressor -> lz4k_oplus (optimal for ColorOS)
+# 5. Set ZRAM Default Compressor -> lz4k_oplus + Clean-Flash First-Boot Redirect
 # ==============================================================================
 if [ "$USE_ZRAM_LZ4K_OPLUS_DEFAULT" = "true" ]; then
-  echo "=== [5/6] Setting ZRAM default compressor to lz4k_oplus ==="
+  echo "=== [5/8] Setting ZRAM default compressor to lz4k_oplus (All-in-Kernel) ==="
   if grep -Rqs "CONFIG_ZRAM_DEF_COMP_LZ4K_OPLUS" "$COMMON_DIR/drivers/block/zram" 2>/dev/null || grep -Rqs "ZRAM_DEF_COMP_LZ4K_OPLUS" "$COMMON_DIR/drivers/block/zram" 2>/dev/null; then
     sed -i '/^CONFIG_ZRAM_DEF_COMP/d' "$DEFCONFIG"
     cat >> "$DEFCONFIG" << 'EOF'
@@ -699,11 +701,77 @@ if [ "$USE_ZRAM_LZ4K_OPLUS_DEFAULT" = "true" ]; then
 CONFIG_ZRAM_DEF_COMP_LZ4K_OPLUS=y
 CONFIG_ZRAM_DEF_COMP="lz4k_oplus"
 EOF
-    summary_ok "ZRAM Default Compressor" "Set default to lz4k_oplus"
+    # Redirect ColorOS init.oplus.nandswap.sh "lz4" write on primary zram0 -> "lz4k_oplus"
+    # so clean-flash first boot gets [lz4k_oplus] automatically without needing any KSU module!
+    python3 - "$COMMON_DIR/drivers/block/zram/zram_drv.c" << 'PYEOF'
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+anchor = "\t/* ignore trailing newline */\n\tif (sz > 0 && compressor[sz - 1] == '\\n')\n\t\tcompressor[sz - 1] = 0x00;"
+if "CONFIG_ZRAM_DEF_COMP_LZ4K_OPLUS" not in txt and anchor in txt:
+    hook = anchor + """
+
+#ifdef CONFIG_ZRAM_DEF_COMP_LZ4K_OPLUS
+\tif (prio == ZRAM_PRIMARY_COMP && !strcmp(compressor, "lz4") &&
+\t    zcomp_available_algorithm("lz4k_oplus")) {
+\t\tkfree(compressor);
+\t\tcompressor = kstrdup("lz4k_oplus", GFP_KERNEL);
+\t\tif (!compressor)
+\t\t\treturn -ENOMEM;
+\t}
+#endif"""
+    txt = txt.replace(anchor, hook, 1)
+    open(p, "w").write(txt)
+    print("ZRAM fix: redirected primary zram0 'lz4' -> 'lz4k_oplus' in zram_drv.c")
+PYEOF
+    summary_ok "ZRAM Default Compressor" "Set default to lz4k_oplus + clean-flash redirect in zram_drv.c"
   else
     echo "::warning::ZRAM_DEF_COMP_LZ4K_OPLUS Kconfig option not found; keeping lz4k_oplus available"
   fi
 fi
+
+# ==============================================================================
+# 8. Daily Battery + Performance Kernel Defaults (100% KMI-safe)
+#    - WQ_POWER_EFFICIENT_DEFAULT=y
+#    - MGLRU (LRU_GEN + LRU_GEN_ENABLED=y)
+#    - vm.stat_interval = 20*HZ (mm/vmstat.c)
+#    - vm.watermark_boost_factor = 0 (mm/page_alloc.c)
+#    - Disable KMI-safe debug overhead (UBSAN, RCU_TRACE, DEBUG_INFO_BTF)
+# ==============================================================================
+echo "=== [8/8] Applying KMI-safe Battery + Performance Kernel Defaults ==="
+python3 - "$COMMON_DIR" << 'PYEOF'
+import sys, os
+cdir = sys.argv[1]
+
+# 1) mm/vmstat.c: sysctl_stat_interval = 20 * HZ (reduce idle wakeups)
+vf = os.path.join(cdir, "mm/vmstat.c")
+v = open(vf).read()
+old_v = "int sysctl_stat_interval __read_mostly = HZ;"
+new_v = "int sysctl_stat_interval __read_mostly = 20 * HZ;"
+if old_v in v:
+    open(vf, "w").write(v.replace(old_v, new_v, 1))
+    print("VM fix: sysctl_stat_interval -> 20 * HZ in mm/vmstat.c")
+
+# 2) mm/page_alloc.c: watermark_boost_factor = 0 (prevent kswapd thrashing & gaming stutter)
+pf = os.path.join(cdir, "mm/page_alloc.c")
+p = open(pf).read()
+old_p = "static int watermark_boost_factor __read_mostly = 15000;"
+new_p = "static int watermark_boost_factor __read_mostly = 0;"
+if old_p in p:
+    open(pf, "w").write(p.replace(old_p, new_p, 1))
+    print("VM fix: watermark_boost_factor -> 0 in mm/page_alloc.c")
+PYEOF
+
+sed -i '/^CONFIG_WQ_POWER_EFFICIENT_DEFAULT/d; /^CONFIG_LRU_GEN_ENABLED/d; /^CONFIG_UBSAN=/d; /^CONFIG_RCU_TRACE=/d; /^CONFIG_DEBUG_INFO_BTF=/d' "$DEFCONFIG"
+cat >> "$DEFCONFIG" << 'EOF'
+CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
+CONFIG_LRU_GEN=y
+CONFIG_LRU_GEN_ENABLED=y
+# CONFIG_UBSAN is not set
+# CONFIG_RCU_TRACE is not set
+# CONFIG_DEBUG_INFO_BTF is not set
+EOF
+summary_ok "Battery & Perf Kernel Defaults" "WQ_POWER_EFFICIENT=y, MGLRU=y, stat_interval=20s, watermark_boost=0, debug overhead trimmed"
 
 # ==============================================================================
 # 6. Disable TCP BIC so ColorOS init cannot override BBRv3 -> bic
