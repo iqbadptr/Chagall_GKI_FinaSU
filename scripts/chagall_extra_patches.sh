@@ -135,10 +135,10 @@ if "CONFIG_MQ_IOSCHED_DEFAULT_ADIOS" not in etxt:
         repl = (
             m.group(1)
             + "#ifdef CONFIG_MQ_IOSCHED_DEFAULT_ADIOS\n"
-            + f"\treturn {fn_call};\n"
-            + "#else\n"
-            + m.group(2) + "\n"
-            + "#endif"
+            + "\tif (!(q->tag_set->flags & BLK_MQ_F_STACKING))\n"
+            + f"\t\treturn {fn_call};\n"
+            + "#endif\n"
+            + m.group(2)
         )
         etxt = etxt[:m.start()] + repl + etxt[m.end():]
         open(ef, "w").write(etxt)
@@ -762,16 +762,13 @@ if old_p in p:
     print("VM fix: watermark_boost_factor -> 0 in mm/page_alloc.c")
 PYEOF
 
-sed -i '/^CONFIG_WQ_POWER_EFFICIENT_DEFAULT/d; /^CONFIG_LRU_GEN_ENABLED/d; /^CONFIG_UBSAN=/d; /^CONFIG_RCU_TRACE=/d; /^CONFIG_DEBUG_INFO_BTF=/d' "$DEFCONFIG"
+sed -i '/^CONFIG_WQ_POWER_EFFICIENT_DEFAULT/d; /^CONFIG_LRU_GEN_ENABLED/d' "$DEFCONFIG"
 cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
 CONFIG_LRU_GEN=y
 CONFIG_LRU_GEN_ENABLED=y
-# CONFIG_UBSAN is not set
-# CONFIG_RCU_TRACE is not set
-# CONFIG_DEBUG_INFO_BTF is not set
 EOF
-summary_ok "Battery & Perf Kernel Defaults" "WQ_POWER_EFFICIENT=y, MGLRU=y, stat_interval=20s, watermark_boost=0, debug overhead trimmed"
+summary_ok "Battery & Perf Kernel Defaults" "WQ_POWER_EFFICIENT=y, MGLRU=y, stat_interval=20s, watermark_boost=0 (100% KMI-safe)"
 
 # ==============================================================================
 # 6. Disable TCP BIC so ColorOS init cannot override BBRv3 -> bic
