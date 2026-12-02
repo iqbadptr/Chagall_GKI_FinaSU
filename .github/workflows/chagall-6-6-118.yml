@@ -53,10 +53,10 @@ on:
         type: boolean
         default: true
       use_bore:
-        description: "BORE CPU Scheduler (Eksperimental - OFF untuk daily stabil MTK)"
-        required: false
+        description: "BORE v5.9.6 CPU Scheduler (KMI-safe untuk MTK Chagall)"
+        required: true
         type: boolean
-        default: false
+        default: true
       use_rekernel:
         description: "Re-Kernel (Hanya aktifkan jika pakai freezer NoActive/Freezeit)"
         required: false
