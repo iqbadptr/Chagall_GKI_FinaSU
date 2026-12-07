@@ -28,10 +28,10 @@ on:
         type: boolean
         default: true
       use_zram_lz4k_default:
-        description: "Set ZRAM default ke lz4k otomatis saat reboot (Khusus HyperOS)"
-        required: true
+        description: "Set ZRAM default ke lz4k (OFF untuk HyperOS ExtM agar tidak bentrok)"
+        required: false
         type: boolean
-        default: true
+        default: false
       use_zram_lz4k_oplus_default:
         description: "Set ZRAM default ke lz4k_oplus (Khusus ColorOS - OFF untuk HyperOS)"
         required: false
@@ -53,10 +53,10 @@ on:
         type: boolean
         default: true
       use_zram:
-        description: "ZRAM LZ4K / LZ4KD / LZ4K_OPLUS / ZSTD"
+        description: "ZRAM Built-in (OFF untuk HyperOS agar ExtM zram.ko bawaan jalan murni)"
         required: true
         type: boolean
-        default: true
+        default: false
       use_nomount:
         description: "NoMount Meta-Module Support"
         required: false
@@ -78,10 +78,10 @@ on:
         type: boolean
         default: true
       custom_version:
-        description: "Suffix nama kernel opsional (kosongkan agar KMI murni android15-8)"
+        description: "Identitas kernel stock Google GKI agar Strong Integrity + Duck Detector bersih"
         required: false
         type: string
-        default: ""
+        default: "-android15-8-gc4127a25dcf3-ab15863337-4k"
 
 jobs:
   get-ksu-manager:
@@ -121,7 +121,7 @@ jobs:
       skip_incompatible: ${{ inputs.skip_incompatible }}
       artifact_upload_mode: "上传全部"
       version: ${{ inputs.custom_version }}
-      build_time: ""
+      build_time: "Wed Jul 15 13:58:53 UTC 2026"
       use_adios: ${{ inputs.use_adios }}
       use_bore: ${{ inputs.use_bore }}
       use_reflex: ${{ inputs.use_reflex }}
