@@ -135,7 +135,15 @@ on:
         required: false
         type: boolean
         default: false
+      use_smartutil:
+        required: false
+        type: boolean
+        default: false
       use_boeffla:
+        required: false
+        type: boolean
+        default: false
+      use_zram_lz4k_default:
         required: false
         type: boolean
         default: false
@@ -1782,14 +1790,16 @@ jobs:
           echo "::error::Re-Kernel 集成失败"
           exit 1
 
-      - name: Apply Chagall Extra Patches (ADIOS / BORE / Reflex / Boeffla / Daily Cleanups)
-        if: ${{ inputs.use_adios == true || inputs.use_bore == true || inputs.use_reflex == true || inputs.use_boeffla == true || inputs.use_zram_lz4k_oplus_default == true || inputs.disable_tcp_bic == true }}
+      - name: Apply Chagall Extra Patches (ADIOS / BORE / Reflex / Smartutil / Boeffla / HyperOS ZRAM)
+        if: ${{ inputs.use_adios == true || inputs.use_bore == true || inputs.use_reflex == true || inputs.use_smartutil == true || inputs.use_boeffla == true || inputs.use_zram_lz4k_default == true || inputs.use_zram_lz4k_oplus_default == true || inputs.disable_tcp_bic == true }}
         working-directory: ${{ env.KERNEL_ROOT }}
         env:
           USE_ADIOS: ${{ inputs.use_adios }}
           USE_BORE: ${{ inputs.use_bore }}
           USE_REFLEX: ${{ inputs.use_reflex }}
+          USE_SMARTUTIL: ${{ inputs.use_smartutil }}
           USE_BOEFFLA: ${{ inputs.use_boeffla }}
+          USE_ZRAM_LZ4K_DEFAULT: ${{ inputs.use_zram_lz4k_default }}
           USE_ZRAM_LZ4K_OPLUS_DEFAULT: ${{ inputs.use_zram_lz4k_oplus_default }}
           DISABLE_TCP_BIC: ${{ inputs.disable_tcp_bic }}
           SKIP_INCOMPATIBLE: ${{ inputs.skip_incompatible }}
