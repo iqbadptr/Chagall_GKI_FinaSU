@@ -465,9 +465,26 @@ fi
 if [ "$USE_SMARTUTIL" = "true" ]; then
   echo "=== [3B] Applying Smartutil v0.3.0 CPUFreq Governor (Optional Battery Preset) ==="
   SMUT_RAW="$LOG_DIR/0001-smartutil-v0.3.0.patch"
+  SMUT_CLEAN="$LOG_DIR/0001-smartutil-v0.3.0-clean.patch"
   curl -fsSL "https://raw.githubusercontent.com/Artecxyz/Smartutil/main/patches/0001-linux6.6.144-smartutil-v0.3.0.patch" -o "$SMUT_RAW"
 
-  if patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$SMUT_RAW" > "$LOG_DIR/smartutil.log" 2>&1; then
+  # Skip kernel/sched/pelt.c hunk if Reflex already defined cpufreq_pelt_decay()
+  python3 - "$SMUT_RAW" "$SMUT_CLEAN" "$COMMON_DIR/kernel/sched/pelt.c" << 'PYEOF'
+import sys
+raw, outp, pelt = open(sys.argv[1]).read(), sys.argv[2], open(sys.argv[3]).read()
+has_decay = "cpufreq_pelt_decay" in pelt
+parts = raw.split("diff --git ")
+kept = [parts[0]]
+for part in parts[1:]:
+    first = part.splitlines()[0] if part.splitlines() else ""
+    if has_decay and first.startswith("a/kernel/sched/pelt.c"):
+        print("Smartutil fix: skipped kernel/sched/pelt.c hunk (cpufreq_pelt_decay already provided by Reflex)")
+        continue
+    kept.append("diff --git " + part)
+open(outp, "w").write("".join(kept))
+PYEOF
+
+  if patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$SMUT_CLEAN" > "$LOG_DIR/smartutil.log" 2>&1; then
     python3 - "$COMMON_DIR" << 'PYEOF'
 import sys, os
 cdir = sys.argv[1]
