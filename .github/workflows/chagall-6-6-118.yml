@@ -13,7 +13,12 @@ on:
         type: boolean
         default: true
       use_reflex:
-        description: "Reflex CPUFreq Governor (Opsi saja, default tetap sugov_ext)"
+        description: "Reflex CPUFreq Governor (Opsional Preset Gaming, default tetap sugov_ext)"
+        required: true
+        type: boolean
+        default: true
+      use_smartutil:
+        description: "Smartutil v0.3.0 CPUFreq Governor (Opsional Preset Hemat Baterai, default tetap sugov_ext)"
         required: true
         type: boolean
         default: true
@@ -22,11 +27,16 @@ on:
         required: true
         type: boolean
         default: true
-      use_zram_lz4k_oplus_default:
-        description: "Set ZRAM default ke lz4k_oplus (optimal ColorOS)"
+      use_zram_lz4k_default:
+        description: "Set ZRAM default ke lz4k otomatis saat reboot (Khusus HyperOS)"
         required: true
         type: boolean
         default: true
+      use_zram_lz4k_oplus_default:
+        description: "Set ZRAM default ke lz4k_oplus (Khusus ColorOS - OFF untuk HyperOS)"
+        required: false
+        type: boolean
+        default: false
       disable_tcp_bic:
         description: "Matikan TCP BIC agar ColorOS tetap di BBRv3"
         required: true
@@ -93,7 +103,7 @@ jobs:
       os_patch_level: "2026-01"
       ksu_variant: "FinaSU"
       build_channel: "正式 (Release)"
-      ksu_commit: ${{ needs.get-ksu-manager.outputs.ksuCommit || '652b7bc0849deb2ac49d84a208823cae72f338d3' }}
+      ksu_commit: ${{ needs.get-ksu-manager.outputs.ksuCommit || '562c771995b2b64ec6b0ea381543751bb303954b' }}
       ksu_cert_size: ${{ needs.get-ksu-manager.outputs.ksuCertSize || '0x02cc' }}
       ksu_cert_hash: ${{ needs.get-ksu-manager.outputs.ksuCertHash || '2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458' }}
       enable_susfs: true
@@ -115,6 +125,8 @@ jobs:
       use_adios: ${{ inputs.use_adios }}
       use_bore: ${{ inputs.use_bore }}
       use_reflex: ${{ inputs.use_reflex }}
+      use_smartutil: ${{ inputs.use_smartutil }}
       use_boeffla: ${{ inputs.use_boeffla }}
+      use_zram_lz4k_default: ${{ inputs.use_zram_lz4k_default }}
       use_zram_lz4k_oplus_default: ${{ inputs.use_zram_lz4k_oplus_default }}
       disable_tcp_bic: ${{ inputs.disable_tcp_bic }}
