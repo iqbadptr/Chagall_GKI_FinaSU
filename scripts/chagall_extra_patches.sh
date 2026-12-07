@@ -510,7 +510,7 @@ unsigned long cpufreq_smartutil_effective_util(int cpu, unsigned long util,
 
 \t*min = cpu_bw_dl(rq);
 \t*max = arch_scale_cpu_capacity(cpu);
-\treturn effective_cpu_util(cpu, util, FREQUENCY_UTIL, max);
+\treturn effective_cpu_util(cpu, util, FREQUENCY_UTIL, NULL);
 }
 """
     open(cf, "w").write(ctxt)
