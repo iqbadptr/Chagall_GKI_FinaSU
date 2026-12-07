@@ -5,10 +5,12 @@ set -euo pipefail
 # Runs inside $KERNEL_ROOT (expects common/ and $DEFCONFIG)
 
 USE_ADIOS="${USE_ADIOS:-true}"
-USE_BORE="${USE_BORE:-false}"
+USE_BORE="${USE_BORE:-true}"
 USE_REFLEX="${USE_REFLEX:-true}"
+USE_SMARTUTIL="${USE_SMARTUTIL:-true}"
 USE_BOEFFLA="${USE_BOEFFLA:-true}"
-USE_ZRAM_LZ4K_OPLUS_DEFAULT="${USE_ZRAM_LZ4K_OPLUS_DEFAULT:-true}"
+USE_ZRAM_LZ4K_DEFAULT="${USE_ZRAM_LZ4K_DEFAULT:-true}"
+USE_ZRAM_LZ4K_OPLUS_DEFAULT="${USE_ZRAM_LZ4K_OPLUS_DEFAULT:-false}"
 DISABLE_TCP_BIC="${DISABLE_TCP_BIC:-true}"
 SKIP_INCOMPATIBLE="${SKIP_INCOMPATIBLE:-true}"
 
@@ -135,10 +137,10 @@ if "CONFIG_MQ_IOSCHED_DEFAULT_ADIOS" not in etxt:
         repl = (
             m.group(1)
             + "#ifdef CONFIG_MQ_IOSCHED_DEFAULT_ADIOS\n"
-            + "\tif (!(q->tag_set->flags & BLK_MQ_F_STACKING))\n"
-            + f"\t\treturn {fn_call};\n"
-            + "#endif\n"
-            + m.group(2)
+            + f"\treturn {fn_call};\n"
+            + "#else\n"
+            + m.group(2) + "\n"
+            + "#endif"
         )
         etxt = etxt[:m.start()] + repl + etxt[m.end():]
         open(ef, "w").write(etxt)
@@ -425,13 +427,24 @@ txt = txt[:m.start()] + new_fn + txt[m.end():]
 open(p, "w").write(txt)
 print("Reflex 6.6 fix: backported cpufreq_get_effective_util() in cpufreq_schedutil.c")
 PYEOF
+    # Tune Reflex default for Gaming Preset (higher latency_weight = snappier boost & steadier FPS)
+    python3 - "$COMMON_DIR/drivers/cpufreq/cpufreq_reflex.c" << 'PYEOF'
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+old = "#define RFX_LATENCY_WEIGHT_DEF\t1000"
+new = "#define RFX_LATENCY_WEIGHT_DEF\t2500"
+if old in txt:
+    open(p, "w").write(txt.replace(old, new, 1))
+    print("Reflex Gaming Preset: RFX_LATENCY_WEIGHT_DEF 1000 -> 2500")
+PYEOF
     find "$COMMON_DIR" -name '*.orig' ! -name 'gki_defconfig.orig' -delete
     # Built-in as OPTIONAL governor only — ROM default stays sugov_ext (GKI fallback schedutil)
     cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_CPU_FREQ_GOV_REFLEX=y
 EOF
     git_checkpoint "reflex-applied"
-    summary_ok "Reflex CPUFreq Governor" "Built-in as OPTIONAL governor (default ROM governor remains sugov_ext)"
+    summary_ok "Reflex CPUFreq Governor" "Built-in OPTIONAL governor (Gaming Preset: latency_weight=2500; default stays sugov_ext)"
   else
     echo "Reflex patch failed on 6.6.118; saving .rej files..."
     cat "$LOG_DIR/reflex.log"
@@ -440,6 +453,88 @@ EOF
       git_rollback "Reflex CPUFreq Governor"
     else
       echo "::error::Reflex patch failed"
+      exit 1
+    fi
+  fi
+fi
+
+# ==============================================================================
+# 3B. Smartutil v0.3.0 CPUFreq Governor (Optional Battery Preset — NOT Default!)
+#     Source: https://github.com/Artecxyz/Smartutil (native Linux 6.6, KMI-safe)
+# ==============================================================================
+if [ "$USE_SMARTUTIL" = "true" ]; then
+  echo "=== [3B] Applying Smartutil v0.3.0 CPUFreq Governor (Optional Battery Preset) ==="
+  SMUT_RAW="$LOG_DIR/0001-smartutil-v0.3.0.patch"
+  curl -fsSL "https://raw.githubusercontent.com/Artecxyz/Smartutil/main/patches/0001-linux6.6.144-smartutil-v0.3.0.patch" -o "$SMUT_RAW"
+
+  if patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$SMUT_RAW" > "$LOG_DIR/smartutil.log" 2>&1; then
+    python3 - "$COMMON_DIR" << 'PYEOF'
+import sys, os
+cdir = sys.argv[1]
+
+# 1) Avoid header conflict with Android 6.6.118 effective_cpu_util(cpu, util, type, max)
+hf = os.path.join(cdir, "include/linux/sched/cpufreq.h")
+htxt = open(hf).read()
+old_h = "unsigned long effective_cpu_util(int cpu, unsigned long util,\n\t\t\t\t unsigned long *min, unsigned long *max);"
+new_h = "unsigned long cpufreq_smartutil_effective_util(int cpu, unsigned long util,\n\t\t\t\t\t       unsigned long *min, unsigned long *max);"
+assert old_h in htxt, "effective_cpu_util decl not found in include/linux/sched/cpufreq.h"
+open(hf, "w").write(htxt.replace(old_h, new_h, 1))
+
+# 2) Implement cpufreq_smartutil_effective_util() in kernel/sched/cpufreq.c
+cf = os.path.join(cdir, "kernel/sched/cpufreq.c")
+ctxt = open(cf).read()
+if "cpufreq_smartutil_effective_util" not in ctxt:
+    ctxt += """
+unsigned long cpufreq_smartutil_effective_util(int cpu, unsigned long util,
+\t\t\t\t\t       unsigned long *min,
+\t\t\t\t\t       unsigned long *max)
+{
+\tstruct rq *rq = cpu_rq(cpu);
+
+\t*min = cpu_bw_dl(rq);
+\t*max = arch_scale_cpu_capacity(cpu);
+\treturn effective_cpu_util(cpu, util, FREQUENCY_UTIL, max);
+}
+"""
+    open(cf, "w").write(ctxt)
+
+# 3) Update drivers/cpufreq/cpufreq_smartutil.c to call wrapper + apply Battery Preset defaults
+sf = os.path.join(cdir, "drivers/cpufreq/cpufreq_smartutil.c")
+stxt = open(sf).read()
+old_call = "util = effective_cpu_util(sg_cpu->cpu, util, &min, &max);"
+new_call = "util = cpufreq_smartutil_effective_util(sg_cpu->cpu, util, &min, &max);"
+assert old_call in stxt, "effective_cpu_util call not found in cpufreq_smartutil.c"
+stxt = stxt.replace(old_call, new_call, 1)
+
+# Battery Preset defaults (Energy-first: lower latency_weight, calmer ramp-up, fast ramp-down)
+repls = [
+    ("#define SMUT_LATENCY_WEIGHT_DEF\t216", "#define SMUT_LATENCY_WEIGHT_DEF\t120"),
+    ("\ttunables->up_rate_limit_us\t= 1000;", "\ttunables->up_rate_limit_us\t= 3000;"),
+    ("\ttunables->down_rate_limit_us\t= 2000;", "\ttunables->down_rate_limit_us\t= 1000;"),
+    ("\ttunables->boost_light_pct\t= 10;", "\ttunables->boost_light_pct\t= 5;"),
+    ("\ttunables->cut_heavy_pct\t\t= 10;", "\ttunables->cut_heavy_pct\t\t= 15;"),
+]
+for old, new in repls:
+    assert old in stxt, f"Smartutil tunable anchor not found: {old!r}"
+    stxt = stxt.replace(old, new, 1)
+
+open(sf, "w").write(stxt)
+print("Smartutil v0.3.0: 6.6.118 wrapper + Battery Preset applied cleanly")
+PYEOF
+    find "$COMMON_DIR" -name '*.orig' ! -name 'gki_defconfig.orig' -delete
+    cat >> "$DEFCONFIG" << 'EOF'
+CONFIG_CPU_FREQ_GOV_SMARTUTIL=y
+EOF
+    git_checkpoint "smartutil-applied"
+    summary_ok "Smartutil v0.3.0 Governor" "Built-in OPTIONAL governor (Battery Preset: latency_weight=120, up=3ms, down=1ms)"
+  else
+    echo "Smartutil patch failed on 6.6.118; saving .rej files..."
+    cat "$LOG_DIR/smartutil.log"
+    find "$COMMON_DIR" -name '*.rej' -exec cp --parents {} "$LOG_DIR/" \; 2>/dev/null || true
+    if [ "$SKIP_INCOMPATIBLE" = "true" ]; then
+      git_rollback "Smartutil v0.3.0 Governor"
+    else
+      echo "::error::Smartutil patch failed"
       exit 1
     fi
   fi
@@ -690,43 +785,52 @@ EOF
 fi
 
 # ==============================================================================
-# 5. Set ZRAM Default Compressor -> lz4k_oplus + Clean-Flash First-Boot Redirect
+# 5. Set ZRAM Default Compressor -> lz4k (HyperOS) or lz4k_oplus (ColorOS)
+#    + Transparent "lz4" redirect in zram_drv.c so ROM boot init never resets it
 # ==============================================================================
-if [ "$USE_ZRAM_LZ4K_OPLUS_DEFAULT" = "true" ]; then
-  echo "=== [5/8] Setting ZRAM default compressor to lz4k_oplus (All-in-Kernel) ==="
-  if grep -Rqs "CONFIG_ZRAM_DEF_COMP_LZ4K_OPLUS" "$COMMON_DIR/drivers/block/zram" 2>/dev/null || grep -Rqs "ZRAM_DEF_COMP_LZ4K_OPLUS" "$COMMON_DIR/drivers/block/zram" 2>/dev/null; then
+ZRAM_TARGET_COMP=""
+ZRAM_TARGET_KCFG=""
+if [ "$USE_ZRAM_LZ4K_DEFAULT" = "true" ]; then
+  ZRAM_TARGET_COMP="lz4k"
+  ZRAM_TARGET_KCFG="CONFIG_ZRAM_DEF_COMP_LZ4K"
+elif [ "$USE_ZRAM_LZ4K_OPLUS_DEFAULT" = "true" ]; then
+  ZRAM_TARGET_COMP="lz4k_oplus"
+  ZRAM_TARGET_KCFG="CONFIG_ZRAM_DEF_COMP_LZ4K_OPLUS"
+fi
+
+if [ -n "$ZRAM_TARGET_COMP" ]; then
+  echo "=== [5/8] Setting ZRAM default compressor to $ZRAM_TARGET_COMP (All-in-Kernel) ==="
+  if grep -Rqs "${ZRAM_TARGET_KCFG#CONFIG_}" "$COMMON_DIR/drivers/block/zram" 2>/dev/null; then
     sed -i '/^CONFIG_ZRAM_DEF_COMP/d' "$DEFCONFIG"
-    cat >> "$DEFCONFIG" << 'EOF'
+    cat >> "$DEFCONFIG" << EOF
 # CONFIG_ZRAM_DEF_COMP_LZO is not set
-CONFIG_ZRAM_DEF_COMP_LZ4K_OPLUS=y
-CONFIG_ZRAM_DEF_COMP="lz4k_oplus"
+${ZRAM_TARGET_KCFG}=y
+CONFIG_ZRAM_DEF_COMP="${ZRAM_TARGET_COMP}"
 EOF
-    # Redirect ColorOS init.oplus.nandswap.sh "lz4" write on primary zram0 -> "lz4k_oplus"
-    # so clean-flash first boot gets [lz4k_oplus] automatically without needing any KSU module!
-    python3 - "$COMMON_DIR/drivers/block/zram/zram_drv.c" << 'PYEOF'
+    python3 - "$COMMON_DIR/drivers/block/zram/zram_drv.c" "$ZRAM_TARGET_COMP" "$ZRAM_TARGET_KCFG" << 'PYEOF'
 import sys
-p = sys.argv[1]
+p, comp, kcfg = sys.argv[1], sys.argv[2], sys.argv[3]
 txt = open(p).read()
 anchor = "\t/* ignore trailing newline */\n\tif (sz > 0 && compressor[sz - 1] == '\\n')\n\t\tcompressor[sz - 1] = 0x00;"
-if "CONFIG_ZRAM_DEF_COMP_LZ4K_OPLUS" not in txt and anchor in txt:
-    hook = anchor + """
+if kcfg not in txt and anchor in txt:
+    hook = anchor + f"""
 
-#ifdef CONFIG_ZRAM_DEF_COMP_LZ4K_OPLUS
+#ifdef {kcfg}
 \tif (prio == ZRAM_PRIMARY_COMP && !strcmp(compressor, "lz4") &&
-\t    zcomp_available_algorithm("lz4k_oplus")) {
+\t    zcomp_available_algorithm("{comp}")) {{
 \t\tkfree(compressor);
-\t\tcompressor = kstrdup("lz4k_oplus", GFP_KERNEL);
+\t\tcompressor = kstrdup("{comp}", GFP_KERNEL);
 \t\tif (!compressor)
 \t\t\treturn -ENOMEM;
-\t}
+\t}}
 #endif"""
     txt = txt.replace(anchor, hook, 1)
     open(p, "w").write(txt)
-    print("ZRAM fix: redirected primary zram0 'lz4' -> 'lz4k_oplus' in zram_drv.c")
+    print(f"ZRAM fix: redirected primary zram0 'lz4' -> '{comp}' in zram_drv.c")
 PYEOF
-    summary_ok "ZRAM Default Compressor" "Set default to lz4k_oplus + clean-flash redirect in zram_drv.c"
+    summary_ok "ZRAM Default Compressor" "Set default to ${ZRAM_TARGET_COMP} + automatic reboot redirect in zram_drv.c"
   else
-    echo "::warning::ZRAM_DEF_COMP_LZ4K_OPLUS Kconfig option not found; keeping lz4k_oplus available"
+    echo "::warning::${ZRAM_TARGET_KCFG} Kconfig option not found; keeping ${ZRAM_TARGET_COMP} available"
   fi
 fi
 
