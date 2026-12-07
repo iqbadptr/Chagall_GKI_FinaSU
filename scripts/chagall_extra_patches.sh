@@ -137,10 +137,10 @@ if "CONFIG_MQ_IOSCHED_DEFAULT_ADIOS" not in etxt:
         repl = (
             m.group(1)
             + "#ifdef CONFIG_MQ_IOSCHED_DEFAULT_ADIOS\n"
-            + f"\treturn {fn_call};\n"
-            + "#else\n"
-            + m.group(2) + "\n"
-            + "#endif"
+            + "\tif (!(q->tag_set->flags & BLK_MQ_F_STACKING))\n"
+            + f"\t\treturn {fn_call};\n"
+            + "#endif\n"
+            + m.group(2)
         )
         etxt = etxt[:m.start()] + repl + etxt[m.end():]
         open(ef, "w").write(etxt)
