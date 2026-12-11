@@ -381,7 +381,7 @@ jobs:
           ui_print " "
           ui_print "================================================"
           ui_print "  Chagall GKI Kernel by Adi Putra"
-          ui_print "  GKI 6.6.118 | FinaSU + SUSFS + BORE + ADIOS"
+          ui_print "  GKI 6.6.118 | FinaSU + SUSFS + BORE v7 + ADIOS"
           ui_print "================================================"
           ui_print "  -> GKI Supported: $ksu_supported"
           $ksu_supported || abort "  -> Non-GKI device, abort."
