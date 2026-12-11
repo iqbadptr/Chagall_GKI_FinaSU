@@ -63,7 +63,7 @@ on:
         type: boolean
         default: true
       use_bore:
-        description: "BORE v5.9.6 CPU Scheduler (KMI-safe untuk MTK Chagall)"
+        description: "BORE v7.0.0 CPU Scheduler (KMI-safe untuk MTK Chagall)"
         required: true
         type: boolean
         default: true
@@ -90,6 +90,7 @@ jobs:
     with:
       kernelsu_variant: FinaSU
       build_channel: "正式 (Release)"
+      ksu_mode: "skip_susfs_mod"
 
   build-chagall-6-6-118:
     name: "Chagall 6.6.118-android15-8 Final Daily (FinaSU + SUSFS 2.4.0)"
@@ -117,7 +118,7 @@ jobs:
       supp_op: false
       droidspaces: "off"
       droidspaces_ntsync: false
-      cve_2026_43499_patch: false
+      cve_2026_43499_patch: true
       skip_incompatible: ${{ inputs.skip_incompatible }}
       artifact_upload_mode: "上传全部"
       version: ${{ inputs.custom_version }}
