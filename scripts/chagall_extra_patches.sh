@@ -391,20 +391,28 @@ if "futex_waiting" not in fw:
         '#ifdef CONFIG_SCHED_BORE\n#include <linux/sched/bore.h>\n#endif /* CONFIG_SCHED_BORE */\n\n#include "futex.h"',
         1,
     )
-    old_fw = "\t\tif (!timeout || timeout->task)\n\t\t\tschedule();"
-    new_fw = """\t\tif (!timeout || timeout->task)
-#ifdef CONFIG_SCHED_BORE
-\t\t{
-\t\t\tcurrent->bore.futex_waiting = true;
-#endif /* CONFIG_SCHED_BORE */
-\t\t\tschedule();
-#ifdef CONFIG_SCHED_BORE
-\t\t\tcurrent->bore.futex_waiting = false;
-\t\t}
-#endif /* CONFIG_SCHED_BORE */"""
-    assert old_fw in fw, "futex_wait_queue schedule() anchor not found in waitwake.c"
-    fw = fw.replace(old_fw, new_fw, 1)
+    m_fw = re.search(
+        r'(if \(!timeout \|\| timeout->task\)\s*\n)(\s*)(freezable_schedule\(\);|schedule\(\);)',
+        fw,
+    )
+    assert m_fw, "futex_wait_queue schedule() anchor not found in waitwake.c"
+    ind = m_fw.group(2)
+    sched_call = m_fw.group(3)
+    new_fw = (
+        m_fw.group(1)
+        + "#ifdef CONFIG_SCHED_BORE\n"
+        + f"{ind[:-1] if ind.endswith(chr(9)) else ind}{{\n"
+        + f"{ind}current->bore.futex_waiting = true;\n"
+        + "#endif /* CONFIG_SCHED_BORE */\n"
+        + f"{ind}{sched_call}\n"
+        + "#ifdef CONFIG_SCHED_BORE\n"
+        + f"{ind}current->bore.futex_waiting = false;\n"
+        + f"{ind[:-1] if ind.endswith(chr(9)) else ind}}}\n"
+        + "#endif /* CONFIG_SCHED_BORE */"
+    )
+    fw = fw[:m_fw.start()] + new_fw + fw[m_fw.end():]
     open(fw_path, "w", encoding="utf-8").write(fw)
+    print(f"BORE v7.0.0: patched futex/waitwake.c ({sched_call})")
 print("BORE v7.0.0: patched Kconfig, exit.c, fork.c, futex/waitwake.c")
 
 # ------------------------------------------------------------------
@@ -1285,8 +1293,7 @@ tt = open(tf).read()
 tcp_repls = [
     ("net->ipv4.sysctl_tcp_fastopen = TFO_CLIENT_ENABLE;", "net->ipv4.sysctl_tcp_fastopen = TFO_CLIENT_ENABLE | TFO_SERVER_ENABLE;"),
     ("net->ipv4.sysctl_tcp_slow_start_after_idle = 1;", "net->ipv4.sysctl_tcp_slow_start_after_idle = 0;"),
-    ("net->ipv4.sysctl_tcp_notsent_lowat = UINT_MAX;", "net->ipv4.sysctl_tcp_notsent_lowat = 131072;"),
-    ("net->ipv4.sysctl_tcp_mtu_probing = 0;", "net->ipv4.sysctl_tcp_mtu_probing = 1;"),
+    ("net->ipv4.sysctl_tcp_notsent_lowat = UINT_MAX;", "net->ipv4.sysctl_tcp_notsent_lowat = 131072;\n\tnet->ipv4.sysctl_tcp_mtu_probing = 1;"),
 ]
 for old_t, new_t in tcp_repls:
     if old_t in tt:
@@ -1307,11 +1314,12 @@ enable_kcfg_if_defined() {
   fi
 }
 
-sed -i '/^CONFIG_WQ_POWER_EFFICIENT_DEFAULT/d; /^CONFIG_LRU_GEN_ENABLED/d; /^CONFIG_DEFAULT_FQ/d; /^CONFIG_DEFAULT_PFIFO_FAST/d; /^CONFIG_DEFAULT_NET_SCH=/d' "$DEFCONFIG"
+sed -i '/^CONFIG_WQ_POWER_EFFICIENT_DEFAULT/d; /^CONFIG_LRU_GEN_ENABLED/d; /^CONFIG_NET_SCH_DEFAULT/d; /^CONFIG_DEFAULT_FQ/d; /^CONFIG_DEFAULT_PFIFO_FAST/d; /^CONFIG_DEFAULT_NET_SCH=/d' "$DEFCONFIG"
 cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
 CONFIG_LRU_GEN=y
 CONFIG_LRU_GEN_ENABLED=y
+CONFIG_NET_SCH_DEFAULT=y
 CONFIG_DEFAULT_FQ=y
 CONFIG_DEFAULT_NET_SCH="fq"
 EOF
