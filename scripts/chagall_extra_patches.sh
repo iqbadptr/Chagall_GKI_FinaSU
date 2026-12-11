@@ -165,113 +165,136 @@ EOF
 fi
 
 # ==============================================================================
-# 2. BORE CPU Scheduler (v5.9.6 for Linux 6.6, Android 6.6.118 + KMI-guarded)
+# 2. BORE CPU Scheduler v7.0.0 (Backported to Android 6.6.118, Zero-Byte-Shift KMI-safe)
 # ==============================================================================
 if [ "$USE_BORE" = "true" ]; then
-  echo "=== [2/3] Applying BORE Scheduler v5.9.6 (Android 6.6.118, KMI-guarded) ==="
-  BORE_P="$LOG_DIR/0001-bore-6.6.patch"
-  curl -fsSL "https://raw.githubusercontent.com/firelzrd/bore-scheduler/53a4c1fb2a2fc62898a38dd6471c1a7551a5410c/patches/stable/linux-6.6-bore/0001-linux6.6.107-bore5.9.6.patch" -o "$BORE_P"
+  echo "=== [2/3] Applying BORE Scheduler v7.0.0 (Android 6.6.118, KMI-safe) ==="
+  BORE_P="$LOG_DIR/0001-bore-7.0.0.patch"
+  curl -fsSL "https://raw.githubusercontent.com/firelzrd/bore-scheduler/main/patches/stable/0001-linux6.12.37-bore-7.0.0.patch" -o "$BORE_P"
 
-  patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$BORE_P" > "$LOG_DIR/bore.log" 2>&1 || true
-
-  # Check if ONLY kernel/sched/fair.c.rej exists (the known Android base_slice hunk)
-  OTHER_REJ=$(find "$COMMON_DIR" -name '*.rej' ! -path '*/kernel/sched/fair.c.rej')
-  if [ -z "$OTHER_REJ" ] && [ -f "$COMMON_DIR/kernel/sched/bore.c" ]; then
-    if [ -f "$COMMON_DIR/kernel/sched/fair.c.rej" ]; then
-      rm -f "$COMMON_DIR/kernel/sched/fair.c.rej"
-      python3 - "$COMMON_DIR/kernel/sched/fair.c" << 'PYEOF'
-import sys, re
-p = sys.argv[1]
-txt = open(p).read()
-
-# 1) Replace sysctl_sched_tunable_scaling
-old_scale = "unsigned int sysctl_sched_tunable_scaling = SCHED_TUNABLESCALING_LOG;"
-new_scale = """#ifdef CONFIG_SCHED_BORE
-unsigned int sysctl_sched_tunable_scaling = SCHED_TUNABLESCALING_NONE;
-#else // !CONFIG_SCHED_BORE
-unsigned int sysctl_sched_tunable_scaling = SCHED_TUNABLESCALING_LOG;
-#endif // CONFIG_SCHED_BORE"""
-assert old_scale in txt, "sysctl_sched_tunable_scaling not found"
-txt = txt.replace(old_scale, new_scale, 1)
-
-# 2) Replace sysctl_sched_base_slice + optional EXPORT_SYMBOL_GPL + normalized_sysctl_sched_base_slice
-m = re.search(
-    r'unsigned int sysctl_sched_base_slice\s*=\s*\d+ULL;\s*\n(?:EXPORT_SYMBOL_GPL\(sysctl_sched_base_slice\);\s*\n)?static unsigned int normalized_sysctl_sched_base_slice\s*=\s*\d+ULL;',
-    txt,
-)
-assert m, "sysctl_sched_base_slice block not found"
-new_slice = """#ifdef CONFIG_SCHED_BORE
-static const unsigned int nsecs_per_tick       = 1000000000ULL / HZ;
-unsigned int sysctl_sched_min_base_slice       = CONFIG_MIN_BASE_SLICE_NS;
-__read_mostly unsigned int sysctl_sched_base_slice = nsecs_per_tick;
-#else // !CONFIG_SCHED_BORE
-unsigned int sysctl_sched_base_slice\t\t\t= 700000ULL;
-static unsigned int normalized_sysctl_sched_base_slice\t= 700000ULL;
-#endif // CONFIG_SCHED_BORE
-EXPORT_SYMBOL_GPL(sysctl_sched_base_slice);"""
-txt = txt[:m.start()] + new_slice + txt[m.end():]
-open(p, "w").write(txt)
-print("BORE fix: cleanly patched fair.c Hunk #2 for Android 6.6 (preserving EXPORT_SYMBOL_GPL)")
-PYEOF
-    fi
-
-    # ZERO-BYTE-SHIFT KMI-SAFE BORE v5.9.6:
-    # 1) Remove inline BORE fields from the middle of struct sched_entity (which shifts offsets & panics MTK modules!)
-    # 2) Place burst_time + 4x u8 penalties inside struct sched_entity ANDROID_KABI_RESERVE(1..2) (16 bytes, 0 shift)
-    # 3) Place child_burst + group_burst (48 bytes) inside struct task_struct ANDROID_KABI_RESERVE(3..8) (48 bytes, 0 shift)
-    # 4) Update kernel/sched/bore.c to reference p->child_burst / p->group_burst instead of p->se.child_burst / p->se.group_burst
-    python3 - "$COMMON_DIR" << 'PYEOF'
+  if python3 - "$COMMON_DIR" "$BORE_P" > "$LOG_DIR/bore.log" 2>&1 << 'PYEOF'
 import sys, os, re
-cdir = sys.argv[1]
 
-# --- A) Patch include/linux/sched.h ---
-sh_path = os.path.join(cdir, "include/linux/sched.h")
-sh = open(sh_path).read()
+cdir, patch_path = sys.argv[1], sys.argv[2]
+raw = open(patch_path, encoding="utf-8").read()
 
-# 1. Restore stock 'unsigned int on_rq;' (CRITICAL: changing it to unsigned char + rel_deadline breaks MTK 32-bit on_rq reads & KMI CRC!)
-on_rq_bore = "\tunsigned char\t\t\ton_rq;\n\tunsigned char\t\t\trel_deadline;"
-on_rq_stock = "\tunsigned int\t\t\ton_rq;"
-assert on_rq_bore in sh, "Could not find BORE on_rq/rel_deadline replacement in struct sched_entity"
-sh = sh.replace(on_rq_bore, on_rq_stock, 1)
+# Helper: extract newly added file from unified diff
+def extract_new_file(diff_text, relpath):
+    marker = f"diff --git a/{relpath} b/{relpath}\n"
+    idx = diff_text.find(marker)
+    assert idx != -1, f"Could not find {relpath} in patch"
+    end = diff_text.find("\ndiff --git ", idx + len(marker))
+    block = diff_text[idx:] if end == -1 else diff_text[idx:end]
+    lines = []
+    in_hunk = False
+    for line in block.splitlines():
+        if line.startswith("@@ "):
+            in_hunk = True
+            continue
+        if in_hunk and line.startswith("+"):
+            lines.append(line[1:])
+    return "\n".join(lines) + "\n"
 
-# 2. Remove the inline BORE block that patch inserted in the middle of struct sched_entity
-mid_block = re.search(
-    r'\n#ifdef CONFIG_SCHED_BORE\n\tu64\s+burst_time;.*?\n#endif // CONFIG_SCHED_BORE\n',
-    sh,
-    re.DOTALL,
+# ------------------------------------------------------------------
+# A) Extract include/linux/sched/bore.h & kernel/sched/bore.c (6.6 compat)
+# ------------------------------------------------------------------
+bore_h = extract_new_file(raw, "include/linux/sched/bore.h")
+bore_h = bore_h.replace("const struct ctl_table *table", "struct ctl_table *table")
+bore_h_path = os.path.join(cdir, "include/linux/sched/bore.h")
+os.makedirs(os.path.dirname(bore_h_path), exist_ok=True)
+open(bore_h_path, "w", encoding="utf-8").write(bore_h)
+
+bore_c = extract_new_file(raw, "kernel/sched/bore.c")
+# 1) Linux 6.6 ctl_table handler signature (no const)
+bore_c = bore_c.replace("const struct ctl_table *table", "struct ctl_table *table")
+# 2) Linux 6.6 locking: replace scoped_guard(write_lock_irq, &tasklist_lock) with classic write_lock_irq/unlock
+old_guard = """\tscoped_guard(write_lock_irq, &tasklist_lock)
+\tfor_each_process(task) {
+\t\tif (!task_is_bore_eligible(task)) continue;
+\t\trq = task_rq_lock(task, &rf);
+\t\tupdate_rq_clock(rq);
+\t\treweight_task_by_prio(task, effective_prio_bore(task));
+\t\ttask_rq_unlock(rq, task, &rf);
+\t}"""
+new_guard = """\twrite_lock_irq(&tasklist_lock);
+\tfor_each_process(task) {
+\t\tif (!task_is_bore_eligible(task)) continue;
+\t\trq = task_rq_lock(task, &rf);
+\t\tupdate_rq_clock(rq);
+\t\treweight_task_by_prio(task, effective_prio_bore(task));
+\t\ttask_rq_unlock(rq, task, &rf);
+\t}
+\twrite_unlock_irq(&tasklist_lock);"""
+assert old_guard in bore_c, "scoped_guard block not found in bore.c"
+bore_c = bore_c.replace(old_guard, new_guard, 1)
+
+# 3) Local constants for SYSCTL_TWO / SYSCTL_THREE + NULL-terminated ctl_table sentinel for Linux 6.6
+bore_c = bore_c.replace(
+    "static int __maybe_unused maxval_prio    =   39;",
+    "static int __maybe_unused bore_val_two   =    2;\nstatic int __maybe_unused bore_val_three =    3;\nstatic int __maybe_unused maxval_prio    =   39;",
+    1,
 )
-assert mid_block, "Could not find inline BORE block inside struct sched_entity"
-sh = sh[:mid_block.start()] + "\n" + sh[mid_block.end():]
+bore_c = bore_c.replace(".extra2\t\t= SYSCTL_TWO,", ".extra2\t\t= &bore_val_two,")
+bore_c = bore_c.replace(".extra2\t\t= SYSCTL_THREE,", ".extra2\t\t= &bore_val_three,")
+old_sysctl_end = "\t\t.extra2\t\t= &maxval_1_million,\n\t},\n};"
+new_sysctl_end = "\t\t.extra2\t\t= &maxval_1_million,\n\t},\n\t{ }\n};"
+assert old_sysctl_end in bore_c, "sched_bore_sysctls end anchor not found in bore.c"
+bore_c = bore_c.replace(old_sysctl_end, new_sysctl_end, 1)
 
-# 3. Place burst_time & burst penalties + rel_deadline into struct sched_entity ANDROID_KABI_RESERVE(1..2)
-se_kabi_old = "\tANDROID_KABI_RESERVE(1);\n\tANDROID_KABI_RESERVE(2);\n\tANDROID_KABI_RESERVE(3);\n\tANDROID_KABI_RESERVE(4);\n};"
-se_kabi_new = """#ifdef CONFIG_SCHED_BORE
-\tANDROID_KABI_USE(1, u64 burst_time);
-\tANDROID_KABI_USE(2, struct {
-\t\tu8 prev_burst_penalty;
-\t\tu8 curr_burst_penalty;
-\t\tu8 burst_penalty;
-\t\tu8 burst_score;
-\t\tu8 rel_deadline;
-\t});
-#else
-\tANDROID_KABI_RESERVE(1);
-\tANDROID_KABI_RESERVE(2);
-#endif
-\tANDROID_KABI_RESERVE(3);
-\tANDROID_KABI_RESERVE(4);
-};"""
-assert se_kabi_old in sh, "Could not find ANDROID_KABI_RESERVE(1..4) in struct sched_entity"
-sh = sh.replace(se_kabi_old, se_kabi_new, 1)
+# 4) Compile-time guarantee that struct bore_ctx fits in 5 ANDROID_KABI_RESERVE slots (40 bytes)
+bore_c = bore_c.replace(
+    "#endif /* CONFIG_SCHED_BORE */",
+    "static_assert(sizeof(struct bore_ctx) <= 40, \"bore_ctx exceeds 40-byte KABI budget\");\n#endif /* CONFIG_SCHED_BORE */",
+    1,
+)
+open(os.path.join(cdir, "kernel/sched/bore.c"), "w", encoding="utf-8").write(bore_c)
+print("BORE v7.0.0: extracted & adapted bore.h and bore.c for Linux 6.6")
 
-# 3. Place child_burst & group_burst (2 * 24 = 48 bytes) into struct task_struct ANDROID_KABI_RESERVE(3..8) (6 * 8 = 48 bytes)
+# ------------------------------------------------------------------
+# B) include/linux/sched.h (ZERO-BYTE-SHIFT KMI-SAFE!)
+#    - Keep struct sched_entity & on_rq 100% STOCK!
+#    - Put struct bore_ctx (40B) inside struct task_struct ANDROID_KABI_RESERVE(3..7)
+# ------------------------------------------------------------------
+sh_path = os.path.join(cdir, "include/linux/sched.h")
+sh = open(sh_path, encoding="utf-8").read()
+
+bore_structs = """#ifdef CONFIG_SCHED_BORE
+#define BORE_BC_TIMESTAMP_SHIFT 16
+
+struct bore_bc {
+\tunion {
+\t\tstruct {
+\t\t\tu64\t\ttimestamp:\t48;
+\t\t\tu64\t\tpenalty:\t16;
+\t\t};
+\t\tu64\t\t\tvalue;
+\t};
+};
+
+struct bore_ctx {
+\tu64\t\t\t\tburst_time;
+\tu64\t\t\t\tcredit_sleep;
+\tu16\t\t\t\tprev_penalty;
+\tu16\t\t\t\tcurr_penalty;
+\tu16\t\t\t\tpenalty;
+\tbool\t\t\tstop_update;
+\tbool\t\t\tfutex_waiting;
+\tstruct bore_bc\tsubtree;
+\tstruct bore_bc\tgroup;
+};
+#endif /* CONFIG_SCHED_BORE */
+
+"""
+if "struct bore_ctx {" not in sh:
+    assert "struct task_struct {" in sh, "struct task_struct not found in sched.h"
+    sh = sh.replace("struct task_struct {", bore_structs + "struct task_struct {", 1)
+
 ts_kabi_old = (
     "\tANDROID_KABI_RESERVE(3);\n"
     "\tANDROID_KABI_RESERVE(4);\n"
     "\tANDROID_KABI_RESERVE(5);\n"
     "\tANDROID_KABI_RESERVE(6);\n"
-    "\tANDROID_KABI_RESERVE(7);\n"
-    "\tANDROID_KABI_RESERVE(8);"
+    "\tANDROID_KABI_RESERVE(7);"
 )
 ts_kabi_new = """#if defined(CONFIG_SCHED_BORE) && !defined(__GENKSYMS__)
 \tunion {
@@ -281,12 +304,8 @@ ts_kabi_new = """#if defined(CONFIG_SCHED_BORE) && !defined(__GENKSYMS__)
 \t\t\tu64 _kabi_bore_pad5;
 \t\t\tu64 _kabi_bore_pad6;
 \t\t\tu64 _kabi_bore_pad7;
-\t\t\tu64 _kabi_bore_pad8;
 \t\t};
-\t\tstruct {
-\t\t\tstruct sched_burst_cache child_burst;
-\t\t\tstruct sched_burst_cache group_burst;
-\t\t};
+\t\tstruct bore_ctx bore;
 \t};
 #else
 \tANDROID_KABI_RESERVE(3);
@@ -294,59 +313,410 @@ ts_kabi_new = """#if defined(CONFIG_SCHED_BORE) && !defined(__GENKSYMS__)
 \tANDROID_KABI_RESERVE(5);
 \tANDROID_KABI_RESERVE(6);
 \tANDROID_KABI_RESERVE(7);
-\tANDROID_KABI_RESERVE(8);
 #endif"""
-assert ts_kabi_old in sh, "Could not find ANDROID_KABI_RESERVE(3..8) in struct task_struct"
+assert ts_kabi_old in sh, "ANDROID_KABI_RESERVE(3..7) not found in struct task_struct"
 sh = sh.replace(ts_kabi_old, ts_kabi_new, 1)
+open(sh_path, "w", encoding="utf-8").write(sh)
+print("BORE v7.0.0: patched include/linux/sched.h (0-byte shift, sched_entity untouched!)")
 
-open(sh_path, "w").write(sh)
-print("BORE KMI-safe: relocated all BORE fields into ANDROID_KABI_RESERVE (0 byte shift!)")
+# ------------------------------------------------------------------
+# C) init/Kconfig & kernel/Kconfig.hz
+# ------------------------------------------------------------------
+ik_path = os.path.join(cdir, "init/Kconfig")
+ik = open(ik_path, encoding="utf-8").read()
+if "config SCHED_BORE" not in ik:
+    bore_kcfg = """config SCHED_BORE
+\tbool "Burst-Oriented Response Enhancer"
+\tdefault y
+\thelp
+\t  Burst-Oriented Response Enhancer (BORE) v7.0.0 CPU scheduler
+\t  modification for improved interactive and gaming responsiveness.
 
-# --- B) Update kernel/sched/bore.c to access child_burst/group_burst on task_struct ---
-bc_path = os.path.join(cdir, "kernel/sched/bore.c")
-bc = open(bc_path).read()
-bc = bc.replace("->se.child_burst", "->child_burst")
-bc = bc.replace("->se.group_burst", "->group_burst")
-bc = bc.replace(".se.child_burst", ".child_burst")
-bc = bc.replace(".se.group_burst", ".group_burst")
-bc = bc.replace("se->child_burst", "p->child_burst")
-bc = bc.replace("se->group_burst", "p->group_burst")
-# Compile-time safety check that struct sched_burst_cache fits in 24 bytes (so 2x = 48 bytes <= 6 KABI slots)
-bc += "\nstatic_assert(sizeof(struct sched_burst_cache) <= 24, \"sched_burst_cache exceeds 24-byte KABI budget\");\n"
-open(bc_path, "w").write(bc)
+"""
+    assert "config SCHED_AUTOGROUP" in ik, "config SCHED_AUTOGROUP not found in init/Kconfig"
+    ik = ik.replace("config SCHED_AUTOGROUP", bore_kcfg + "config SCHED_AUTOGROUP", 1)
+    open(ik_path, "w", encoding="utf-8").write(ik)
 
-# --- C) Keep kernel/sched/features.h 100% STOCK so __SCHED_FEAT_NR & sched_feat_keys[] CRC stay identical for cpufreq_sugov_ext.ko! ---
-# Instead of adding PLACE_REL_DEADLINE to features.h (which changes sched_feat_keys[] array length & KMI CRC),
-# remove it from features.h and replace sched_feat(PLACE_REL_DEADLINE) with true in fair.c!
-fh_path = os.path.join(cdir, "kernel/sched/features.h")
-fh = open(fh_path).read()
-fh = fh.replace("/*\n * Preserve relative virtual deadline on 'migration'.\n */\nSCHED_FEAT(PLACE_REL_DEADLINE, true)\n", "")
-fh = fh.replace("SCHED_FEAT(PLACE_REL_DEADLINE, true)\n", "")
-open(fh_path, "w").write(fh)
+khz_path = os.path.join(cdir, "kernel/Kconfig.hz")
+khz = open(khz_path, encoding="utf-8").read()
+if "config MIN_BASE_SLICE_NS" not in khz:
+    khz += """
+config MIN_BASE_SLICE_NS
+\tint "Default value for min_base_slice_ns"
+\tdefault 2000000
+\thelp
+\t  Default lower bound limit of BORE base slice in nanoseconds.
+"""
+    open(khz_path, "w", encoding="utf-8").write(khz)
 
-fair_path = os.path.join(cdir, "kernel/sched/fair.c")
-fair_txt = open(fair_path).read()
-fair_txt = fair_txt.replace("sched_feat(PLACE_REL_DEADLINE)", "true")
-open(fair_path, "w").write(fair_txt)
-print("BORE KMI-safe: preserved stock features.h & sched_feat_keys[] CRC for cpufreq_sugov_ext.ko!")
+# ------------------------------------------------------------------
+# D) kernel/exit.c & kernel/fork.c
+# ------------------------------------------------------------------
+ex_path = os.path.join(cdir, "kernel/exit.c")
+ex = open(ex_path, encoding="utf-8").read()
+if "list_del_rcu(&p->sibling)" not in ex:
+    old_ex = "\t\tlist_del_init(&p->sibling);"
+    new_ex = "#ifdef CONFIG_SCHED_BORE\n\t\tlist_del_rcu(&p->sibling);\n#else /* !CONFIG_SCHED_BORE */\n\t\tlist_del_init(&p->sibling);\n#endif /* CONFIG_SCHED_BORE */"
+    assert old_ex in ex, "list_del_init(&p->sibling) not found in kernel/exit.c"
+    open(ex_path, "w", encoding="utf-8").write(ex.replace(old_ex, new_ex, 1))
 
-print("BORE KMI-safe: updated kernel/sched/bore.c + sched.h (on_rq preserved!) + added static_assert")
+fk_path = os.path.join(cdir, "kernel/fork.c")
+fk = open(fk_path, encoding="utf-8").read()
+if "linux/sched/bore.h" not in fk:
+    fk = fk.replace(
+        "#include <asm/tlbflush.h>",
+        "#include <asm/tlbflush.h>\n\n#ifdef CONFIG_SCHED_BORE\n#include <linux/sched/bore.h>\n#endif /* CONFIG_SCHED_BORE */",
+        1,
+    )
+    old_fk1 = "\tp->start_boottime = ktime_get_boottime_ns();"
+    new_fk1 = old_fk1 + "\n\n#ifdef CONFIG_SCHED_BORE\n\tif (likely(p->pid))\n\t\ttask_fork_bore(p, current, clone_flags, p->start_time);\n#endif /* CONFIG_SCHED_BORE */"
+    assert old_fk1 in fk, "start_boottime anchor not found in kernel/fork.c"
+    fk = fk.replace(old_fk1, new_fk1, 1)
+
+    old_fk2 = "\t\t\tlist_add_tail(&p->sibling, &p->real_parent->children);"
+    new_fk2 = "#ifdef CONFIG_SCHED_BORE\n\t\t\tlist_add_tail_rcu(&p->sibling, &p->real_parent->children);\n#else /* !CONFIG_SCHED_BORE */\n\t\t\tlist_add_tail(&p->sibling, &p->real_parent->children);\n#endif /* CONFIG_SCHED_BORE */"
+    assert old_fk2 in fk, "list_add_tail(&p->sibling) not found in kernel/fork.c"
+    fk = fk.replace(old_fk2, new_fk2, 1)
+    open(fk_path, "w", encoding="utf-8").write(fk)
+
+# ------------------------------------------------------------------
+# E) kernel/futex/waitwake.c (BORE v7.0.0 Futex Wakeup Boost)
+# ------------------------------------------------------------------
+fw_path = os.path.join(cdir, "kernel/futex/waitwake.c")
+fw = open(fw_path, encoding="utf-8").read()
+if "futex_waiting" not in fw:
+    assert '#include "futex.h"' in fw, "futex.h include not found"
+    fw = fw.replace(
+        '#include "futex.h"',
+        '#ifdef CONFIG_SCHED_BORE\n#include <linux/sched/bore.h>\n#endif /* CONFIG_SCHED_BORE */\n\n#include "futex.h"',
+        1,
+    )
+    old_fw = "\t\tif (!timeout || timeout->task)\n\t\t\tschedule();"
+    new_fw = """\t\tif (!timeout || timeout->task)
+#ifdef CONFIG_SCHED_BORE
+\t\t{
+\t\t\tcurrent->bore.futex_waiting = true;
+#endif /* CONFIG_SCHED_BORE */
+\t\t\tschedule();
+#ifdef CONFIG_SCHED_BORE
+\t\t\tcurrent->bore.futex_waiting = false;
+\t\t}
+#endif /* CONFIG_SCHED_BORE */"""
+    assert old_fw in fw, "futex_wait_queue schedule() anchor not found in waitwake.c"
+    fw = fw.replace(old_fw, new_fw, 1)
+    open(fw_path, "w", encoding="utf-8").write(fw)
+print("BORE v7.0.0: patched Kconfig, exit.c, fork.c, futex/waitwake.c")
+
+# ------------------------------------------------------------------
+# F) kernel/sched/Makefile, build_utility.c, core.c, sched.h
+# ------------------------------------------------------------------
+sm_path = os.path.join(cdir, "kernel/sched/Makefile")
+sm = open(sm_path, encoding="utf-8").read()
+if "CONFIG_SCHED_BORE" not in sm:
+    sm += "\nobj-$(CONFIG_SCHED_BORE) += bore.o\n"
+    open(sm_path, "w", encoding="utf-8").write(sm)
+
+bu_path = os.path.join(cdir, "kernel/sched/build_utility.c")
+bu = open(bu_path, encoding="utf-8").read()
+if "linux/sched/bore.h" not in bu:
+    assert '#include "clock.c"' in bu, "clock.c include not found in build_utility.c"
+    bu = bu.replace(
+        '#include "clock.c"',
+        '#ifdef CONFIG_SCHED_BORE\n#include <linux/sched/bore.h>\n#endif /* CONFIG_SCHED_BORE */\n\n#include "clock.c"',
+        1,
+    )
+    open(bu_path, "w", encoding="utf-8").write(bu)
+
+sc_path = os.path.join(cdir, "kernel/sched/core.c")
+sc = open(sc_path, encoding="utf-8").read()
+if "linux/sched/bore.h" not in sc:
+    sc = sc.replace(
+        "EXPORT_TRACEPOINT_SYMBOL_GPL(ipi_send_cpu);",
+        "#ifdef CONFIG_SCHED_BORE\n#include <linux/sched/bore.h>\n#endif /* CONFIG_SCHED_BORE */\n\nEXPORT_TRACEPOINT_SYMBOL_GPL(ipi_send_cpu);",
+        1,
+    )
+    old_slw = "void set_load_weight(struct task_struct *p, bool update_load)\n{\n\tint prio = p->static_prio - MAX_RT_PRIO;"
+    new_slw = """void set_load_weight(struct task_struct *p, bool update_load)
+{
+#ifdef CONFIG_SCHED_BORE
+\tint prio = effective_prio_bore(p);
+#else /* !CONFIG_SCHED_BORE */
+\tint prio = p->static_prio - MAX_RT_PRIO;
+#endif /* CONFIG_SCHED_BORE */"""
+    assert old_slw in sc, "set_load_weight anchor not found in core.c"
+    sc = sc.replace(old_slw, new_slw, 1)
+
+    old_si = "\twait_bit_init();"
+    new_si = "#ifdef CONFIG_SCHED_BORE\n\tsched_init_bore();\n#endif /* CONFIG_SCHED_BORE */\n\n\twait_bit_init();"
+    assert old_si in sc, "wait_bit_init() anchor not found in core.c"
+    sc = sc.replace(old_si, new_si, 1)
+    open(sc_path, "w", encoding="utf-8").write(sc)
+
+sch_path = os.path.join(cdir, "kernel/sched/sched.h")
+sch = open(sch_path, encoding="utf-8").read()
+if "sched_update_min_base_slice" not in sch:
+    old_s1 = "extern int sched_update_scaling(void);"
+    new_s1 = "#ifdef CONFIG_SCHED_BORE\nextern void sched_update_min_base_slice(void);\n#else /* !CONFIG_SCHED_BORE */\nextern int sched_update_scaling(void);\n#endif /* CONFIG_SCHED_BORE */"
+    assert old_s1 in sch, "sched_update_scaling decl not found in sched.h"
+    sch = sch.replace(old_s1, new_s1, 1)
+
+    old_s2 = "extern unsigned int sysctl_sched_base_slice;"
+    new_s2 = "#ifdef CONFIG_SCHED_BORE\nextern unsigned int sysctl_sched_min_base_slice;\nextern __read_mostly uint sysctl_sched_base_slice;\n#else /* !CONFIG_SCHED_BORE */\nextern unsigned int sysctl_sched_base_slice;\n#endif /* CONFIG_SCHED_BORE */"
+    assert old_s2 in sch, "sysctl_sched_base_slice decl not found in sched.h"
+    sch = sch.replace(old_s2, new_s2, 1)
+    open(sch_path, "w", encoding="utf-8").write(sch)
+print("BORE v7.0.0: patched Makefile, build_utility.c, core.c, sched.h")
+
+# ------------------------------------------------------------------
+# G) kernel/sched/debug.c
+# ------------------------------------------------------------------
+dbg_path = os.path.join(cdir, "kernel/sched/debug.c")
+dbg = open(dbg_path, encoding="utf-8").read()
+if "sched_min_base_slice_fops" not in dbg:
+    m_scale = re.search(
+        r'(static ssize_t sched_scaling_write\(.*?static const struct file_operations sched_scaling_fops = \{.*?\};)',
+        dbg,
+        re.DOTALL,
+    )
+    assert m_scale, "sched_scaling_fops block not found in debug.c"
+    bore_dbg_fops = """#ifdef CONFIG_SCHED_BORE
+#define DEFINE_SYSCTL_SCHED_FUNC(name, update_func) \\
+static ssize_t sched_##name##_write(struct file *filp, const char __user *ubuf, size_t cnt, loff_t *ppos) \\
+{ \\
+\tchar buf[16]; \\
+\tunsigned int value; \\
+\\
+\tif (cnt > 15) \\
+\t\tcnt = 15; \\
+\\
+\tif (copy_from_user(&buf, ubuf, cnt)) \\
+\t\treturn -EFAULT; \\
+\tbuf[cnt] = '\\0'; \\
+\\
+\tif (kstrtouint(buf, 10, &value)) \\
+\t\treturn -EINVAL; \\
+\\
+\tsysctl_sched_##name = value; \\
+\tsched_update_##update_func(); \\
+\\
+\t*ppos += cnt; \\
+\treturn cnt; \\
+} \\
+\\
+static int sched_##name##_show(struct seq_file *m, void *v) \\
+{ \\
+\tseq_printf(m, "%d\\n", sysctl_sched_##name); \\
+\treturn 0; \\
+} \\
+\\
+static int sched_##name##_open(struct inode *inode, struct file *filp) \\
+{ \\
+\treturn single_open(filp, sched_##name##_show, NULL); \\
+} \\
+\\
+static const struct file_operations sched_##name##_fops = { \\
+\t.open\t\t= sched_##name##_open, \\
+\t.write\t\t= sched_##name##_write, \\
+\t.read\t\t= seq_read, \\
+\t.llseek\t\t= seq_lseek, \\
+\t.release\t= single_release, \\
+};
+
+DEFINE_SYSCTL_SCHED_FUNC(min_base_slice, min_base_slice)
+#undef DEFINE_SYSCTL_SCHED_FUNC
+#else /* !CONFIG_SCHED_BORE */
+""" + m_scale.group(1) + "\n#endif /* CONFIG_SCHED_BORE */"
+    dbg = dbg[:m_scale.start()] + bore_dbg_fops + dbg[m_scale.end():]
+
+    old_d1 = '\tdebugfs_create_u32("base_slice_ns", 0644, debugfs_sched, &sysctl_sched_base_slice);'
+    new_d1 = '#ifdef CONFIG_SCHED_BORE\n\tdebugfs_create_file("min_base_slice_ns", 0644, debugfs_sched, NULL, &sched_min_base_slice_fops);\n\tdebugfs_create_u32("base_slice_ns", 0444, debugfs_sched, &sysctl_sched_base_slice);\n#else /* !CONFIG_SCHED_BORE */\n\tdebugfs_create_u32("base_slice_ns", 0644, debugfs_sched, &sysctl_sched_base_slice);\n#endif /* CONFIG_SCHED_BORE */'
+    assert old_d1 in dbg, "base_slice_ns debugfs anchor not found in debug.c"
+    dbg = dbg.replace(old_d1, new_d1, 1)
+
+    old_d2 = '\tdebugfs_create_file("tunable_scaling", 0644, debugfs_sched, NULL, &sched_scaling_fops);'
+    new_d2 = '#if !defined(CONFIG_SCHED_BORE)\n\tdebugfs_create_file("tunable_scaling", 0644, debugfs_sched, NULL, &sched_scaling_fops);\n#endif /* CONFIG_SCHED_BORE */'
+    assert old_d2 in dbg, "tunable_scaling debugfs anchor not found in debug.c"
+    dbg = dbg.replace(old_d2, new_d2, 1)
+
+    old_d3 = '\tP(se.avg.load_sum);'
+    new_d3 = '#ifdef CONFIG_SCHED_BORE\n\t__PS("bore.score", bore_score(p));\n#endif /* CONFIG_SCHED_BORE */\n\tP(se.avg.load_sum);'
+    if old_d3 in dbg:
+        dbg = dbg.replace(old_d3, new_d3, 1)
+    open(dbg_path, "w", encoding="utf-8").write(dbg)
+print("BORE v7.0.0: patched kernel/sched/debug.c")
+
+# ------------------------------------------------------------------
+# H) kernel/sched/fair.c (Android 6.6.118 EEVDF + BORE v7.0.0)
+# ------------------------------------------------------------------
+fp = os.path.join(cdir, "kernel/sched/fair.c")
+fair = open(fp, encoding="utf-8").read()
+
+# 1) Include bore.h
+assert '#include "autogroup.h"' in fair, "autogroup.h not found in fair.c"
+fair = fair.replace(
+    '#include "autogroup.h"',
+    '#include "autogroup.h"\n\n#ifdef CONFIG_SCHED_BORE\n#include <linux/sched/bore.h>\n#endif /* CONFIG_SCHED_BORE */',
+    1,
+)
+
+# 2) sysctl_sched_tunable_scaling
+old_ts = "unsigned int sysctl_sched_tunable_scaling = SCHED_TUNABLESCALING_LOG;"
+new_ts = "#ifdef CONFIG_SCHED_BORE\nunsigned int sysctl_sched_tunable_scaling = SCHED_TUNABLESCALING_NONE;\n#else /* !CONFIG_SCHED_BORE */\nunsigned int sysctl_sched_tunable_scaling = SCHED_TUNABLESCALING_LOG;\n#endif /* CONFIG_SCHED_BORE */"
+assert old_ts in fair, "sysctl_sched_tunable_scaling not found in fair.c"
+fair = fair.replace(old_ts, new_ts, 1)
+
+# 3) sysctl_sched_base_slice (PRESERVE EXPORT_SYMBOL_GPL for MTK KMI!)
+m_bs = re.search(
+    r'unsigned int sysctl_sched_base_slice\s*=\s*\d+ULL;\s*\n(?:EXPORT_SYMBOL_GPL\(sysctl_sched_base_slice\);\s*\n)?static unsigned int normalized_sysctl_sched_base_slice\s*=\s*\d+ULL;',
+    fair,
+)
+assert m_bs, "sysctl_sched_base_slice block not found in fair.c"
+new_bs = """#ifdef CONFIG_SCHED_BORE
+static const unsigned int nsecs_per_tick       = 1000000000ULL / HZ;
+unsigned int sysctl_sched_min_base_slice       = CONFIG_MIN_BASE_SLICE_NS;
+__read_mostly uint sysctl_sched_base_slice     = nsecs_per_tick;
+#else /* !CONFIG_SCHED_BORE */
+unsigned int sysctl_sched_base_slice\t\t\t= 700000ULL;
+static unsigned int normalized_sysctl_sched_base_slice\t= 700000ULL;
+#endif /* CONFIG_SCHED_BORE */
+EXPORT_SYMBOL_GPL(sysctl_sched_base_slice);"""
+fair = fair[:m_bs.start()] + new_bs + fair[m_bs.end():]
+
+# 4) update_sysctl + sched_update_min_base_slice
+m_us = re.search(
+    r'(static unsigned int get_update_sysctl_factor\(void\).*?static void update_sysctl\(void\).*?#undef SET_SYSCTL\n\})',
+    fair,
+    re.DOTALL,
+)
+assert m_us, "update_sysctl block not found in fair.c"
+new_us = """#ifdef CONFIG_SCHED_BORE
+static void update_sysctl(void) {
+\tsysctl_sched_base_slice = nsecs_per_tick *
+\t\tmax(1UL, DIV_ROUND_UP(sysctl_sched_min_base_slice, nsecs_per_tick));
+}
+void sched_update_min_base_slice(void) { update_sysctl(); }
+#else /* !CONFIG_SCHED_BORE */
+""" + m_us.group(1) + "\n#endif /* CONFIG_SCHED_BORE */"
+fair = fair[:m_us.start()] + new_us + fair[m_us.end():]
+
+# 5) entity_lag() limit >>= 1
+old_el = "\tlimit = calc_delta_fair(max_t(u64, 2*se->slice, TICK_NSEC), se);"
+new_el = old_el + "\n#ifdef CONFIG_SCHED_BORE\n\tif (static_branch_likely(&sched_bore_key))\n\t\tlimit >>= 1;\n#endif /* CONFIG_SCHED_BORE */"
+assert old_el in fair, "entity_lag limit line not found in fair.c"
+fair = fair.replace(old_el, new_el, 1)
+
+# 6) Guard sched_update_scaling()
+m_sus = re.search(r'(int sched_update_scaling\(void\)\n\{.*?\n\})', fair, re.DOTALL)
+assert m_sus, "sched_update_scaling() not found in fair.c"
+fair = fair[:m_sus.start()] + "#if !defined(CONFIG_SCHED_BORE)\n" + m_sus.group(1) + "\n#endif /* CONFIG_SCHED_BORE */" + fair[m_sus.end():]
+
+# 7) update_curr(): call update_curr_bore(curtask, delta_exec)
+m_uc = re.search(r'(if \(entity_is_task\(curr\)\) \{\n\t\tstruct task_struct \*(\w+) = task_of\(curr\);)', fair)
+assert m_uc, "update_curr entity_is_task block not found in fair.c"
+tvar = m_uc.group(2)
+fair = fair[:m_uc.end()] + f"\n\n#ifdef CONFIG_SCHED_BORE\n\t\tupdate_curr_bore({tvar}, delta_exec);\n#endif /* CONFIG_SCHED_BORE */" + fair[m_uc.end():]
+
+# 8) Export reweight_entity() for bore.c
+assert "static void reweight_entity(" in fair, "static void reweight_entity not found in fair.c"
+fair = fair.replace("static void reweight_entity(", "void reweight_entity(", 1)
+
+# 9) place_entity(): Futex vslice=0 boost + wakeup vslice halving + sleep credit
+m_pe = re.search(
+    r'(static void\nplace_entity\(struct cfs_rq \*cfs_rq, struct sched_entity \*se, int flags\).*?)(\tse->deadline = se->vruntime \+ vslice;)',
+    fair,
+    re.DOTALL,
+)
+assert m_pe, "place_entity deadline line not found in fair.c"
+bore_pe_before = """#ifdef CONFIG_SCHED_BORE
+\tif (static_branch_likely(&sched_bore_key)) {
+\t\tif (entity_is_task(se) && task_of(se)->bore.futex_waiting)
+\t\t\tvslice = 0;
+\t\telse
+\t\t\tvslice >>= !!(flags & (ENQUEUE_INITIAL | ENQUEUE_WAKEUP));
+\t}
+#endif /* CONFIG_SCHED_BORE */
+"""
+bore_pe_after = """
+#ifdef CONFIG_SCHED_BORE
+\tif (static_branch_likely(&sched_bore_key) &&
+\t    static_branch_unlikely(&sched_credit_key) &&
+\t    entity_is_task(se) && (flags & ENQUEUE_WAKEUP)) {
+\t\tu64 credit = bore_credit_ns(task_of(se));
+
+\t\tif (credit && se->deadline > credit)
+\t\t\tse->deadline -= credit;
+\t}
+#endif /* CONFIG_SCHED_BORE */"""
+fair = fair[:m_pe.start(2)] + bore_pe_before + m_pe.group(2) + bore_pe_after + fair[m_pe.end(2):]
+
+# 10) dequeue_task_fair(): bore_note_sleep + restart_burst_bore on DEQUEUE_SLEEP
+m_dtf = re.search(
+    r'(static void dequeue_task_fair\(struct rq \*rq, struct task_struct \*p, int flags\).*?util_est_dequeue\(&rq->cfs, p\);)',
+    fair,
+    re.DOTALL,
+)
+assert m_dtf, "dequeue_task_fair util_est_dequeue anchor not found in fair.c"
+bore_dtf = """
+#ifdef CONFIG_SCHED_BORE
+\tif ((flags & DEQUEUE_SLEEP) && entity_is_task(se)) {
+\t\tstruct cfs_rq *b_cfs_rq = cfs_rq_of(se);
+\t\tif (b_cfs_rq->curr == se)
+\t\t\tupdate_curr(b_cfs_rq);
+\t\tbore_note_sleep(p, rq_clock(rq));
+\t\trestart_burst_bore(p);
+\t}
+#endif /* CONFIG_SCHED_BORE */"""
+fair = fair[:m_dtf.end()] + bore_dtf + fair[m_dtf.end():]
+
+# 11) yield_task_fair(): restart_burst_rescale_deadline_bore
+m_ytf = re.search(
+    r'(static void yield_task_fair\(struct rq \*rq\).*?)(if \(unlikely\(rq->nr_running == 1\)\)\n\t\treturn;\n\n\tclear_buddies\(cfs_rq, se\);\n\n\tupdate_rq_clock\(rq\);\n\t/\*\n\t \* Update run-time statistics of the \'current\'\.\n\t \*/\n\tupdate_curr\(cfs_rq\);)',
+    fair,
+    re.DOTALL,
+)
+assert m_ytf, "yield_task_fair anchor not found in fair.c"
+bore_ytf = """#if !defined(CONFIG_SCHED_BORE)
+\tif (unlikely(rq->nr_running == 1))
+\t\treturn;
+
+\tclear_buddies(cfs_rq, se);
+#endif /* CONFIG_SCHED_BORE */
+
+\tupdate_rq_clock(rq);
+\t/*
+\t * Update run-time statistics of the 'current'.
+\t */
+\tupdate_curr(cfs_rq);
+#ifdef CONFIG_SCHED_BORE
+\trestart_burst_rescale_deadline_bore(curr);
+\tif (unlikely(rq->nr_running == 1))
+\t\treturn;
+
+\tclear_buddies(cfs_rq, se);
+#endif /* CONFIG_SCHED_BORE */"""
+fair = fair[:m_ytf.start(2)] + bore_ytf + fair[m_ytf.end(2):]
+
+# 12) switched_to_fair(): reset_task_bore(p)
+m_stf = re.search(r'(static void switched_to_fair\(struct rq \*rq, struct task_struct \*p\).*?attach_task_cfs_rq\(p\);)', fair, re.DOTALL)
+assert m_stf, "switched_to_fair anchor not found in fair.c"
+fair = fair[:m_stf.end()] + "\n#ifdef CONFIG_SCHED_BORE\n\treset_task_bore(p);\n#endif /* CONFIG_SCHED_BORE */" + fair[m_stf.end():]
+
+open(fp, "w", encoding="utf-8").write(fair)
+print("BORE v7.0.0: patched kernel/sched/fair.c cleanly (6.6 EEVDF + KMI-safe!)")
 PYEOF
-
-    find "$COMMON_DIR" -name '*.orig' ! -name 'gki_defconfig.orig' -delete
+  then
     cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_SCHED_BORE=y
 EOF
-    git_checkpoint "bore-applied"
-    summary_ok "BORE Scheduler v5.9.6" "Enabled by default (on top of EEVDF, GENKSYMS-guarded)"
+    git_checkpoint "bore-v7-applied"
+    summary_ok "BORE Scheduler v7.0.0" "Backported to 6.6.118 (Futex boost, sleep credit, lockless cache, 0-byte-shift KMI-safe)"
   else
-    echo "BORE had unexpected rejects:"
+    echo "BORE v7.0.0 patching failed:"
     cat "$LOG_DIR/bore.log"
-    find "$COMMON_DIR" -name '*.rej' -exec cp --parents {} "$LOG_DIR/" \; 2>/dev/null || true
     if [ "$SKIP_INCOMPATIBLE" = "true" ]; then
-      git_rollback "BORE Scheduler"
+      git_rollback "BORE Scheduler v7.0.0"
     else
-      echo "::error::BORE patch failed"
+      echo "::error::BORE v7.0.0 patch failed"
       exit 1
     fi
   fi
@@ -852,16 +1222,16 @@ PYEOF
 fi
 
 # ==============================================================================
-# 8. Daily Battery + Performance Kernel Defaults (100% KMI-safe)
-#    - WQ_POWER_EFFICIENT_DEFAULT=y
-#    - MGLRU (LRU_GEN + LRU_GEN_ENABLED=y)
-#    - vm.stat_interval = 20*HZ (mm/vmstat.c)
-#    - vm.watermark_boost_factor = 0 (mm/page_alloc.c)
-#    - Disable KMI-safe debug overhead (UBSAN, RCU_TRACE, DEBUG_INFO_BTF)
+# 8. Daily Battery + Gaming + Network + Security Kernel Defaults (100% KMI-safe)
+#    - WQ_POWER_EFFICIENT_DEFAULT=y, MGLRU (min_ttl_ms=1000)
+#    - vm.stat_interval = 20*HZ, watermark_boost = 0, page_cluster = 0, compaction_proactiveness = 10
+#    - Network: FQ default qdisc, SYN_COOKIES, TFO=3, ECN=2, slow_start_after_idle=0, notsent_lowat=128KB, mtu_probing=1
+#    - Security: BPF_UNPRIV_DEFAULT_OFF=y
+#    - Peripheral: Gamepad drivers (PS/Nintendo/Xpad) + NTFS3 OTG
 # ==============================================================================
-echo "=== [8/8] Applying KMI-safe Battery + Performance Kernel Defaults ==="
+echo "=== [8/8] Applying KMI-safe Battery, Gaming, Network & Peripheral Defaults ==="
 python3 - "$COMMON_DIR" << 'PYEOF'
-import sys, os
+import sys, os, re
 cdir = sys.argv[1]
 
 # 1) mm/vmstat.c: sysctl_stat_interval = 20 * HZ (reduce idle wakeups)
@@ -881,15 +1251,86 @@ new_p = "static int watermark_boost_factor __read_mostly = 0;"
 if old_p in p:
     open(pf, "w").write(p.replace(old_p, new_p, 1))
     print("VM fix: watermark_boost_factor -> 0 in mm/page_alloc.c")
+
+# 3) mm/vmscan.c: MGLRU min_ttl_ms = 1000 (protect active game/app pages for 1s)
+vsf = os.path.join(cdir, "mm/vmscan.c")
+vs = open(vsf).read()
+if "msecs_to_jiffies(1000)" not in vs and "lru_gen_min_ttl" in vs:
+    m_ttl = re.search(r'(static int __init init_lru_gen\(void\)\n\{)', vs)
+    if m_ttl:
+        vs = vs[:m_ttl.end()] + "\n\tWRITE_ONCE(lru_gen_min_ttl, msecs_to_jiffies(1000));" + vs[m_ttl.end():]
+        open(vsf, "w").write(vs)
+        print("VM fix: MGLRU lru_gen_min_ttl -> 1000ms in mm/vmscan.c")
+
+# 4) mm/swap.c: page_cluster = 0 (optimal 4KB ZRAM swap-in from early boot)
+swf = os.path.join(cdir, "mm/swap.c")
+sw = open(swf).read()
+if "page_cluster = 3;" in sw:
+    sw = sw.replace("page_cluster = 3;", "page_cluster = 0;", 1)
+    open(swf, "w").write(sw)
+    print("VM fix: page_cluster -> 0 in mm/swap.c")
+
+# 5) mm/compaction.c: compaction_proactiveness = 10 (lower background kcompactd wakeups)
+cpf = os.path.join(cdir, "mm/compaction.c")
+cp_txt = open(cpf).read()
+m_cp = re.search(r'(unsigned int __read_mostly sysctl_compaction_proactiveness\s*=\s*)20;', cp_txt)
+if m_cp:
+    cp_txt = cp_txt[:m_cp.start()] + m_cp.group(1) + "10;" + cp_txt[m_cp.end():]
+    open(cpf, "w").write(cp_txt)
+    print("VM fix: sysctl_compaction_proactiveness -> 10 in mm/compaction.c")
+
+# 6) net/ipv4/tcp_ipv4.c: TCP low-latency gaming defaults (TFO=3, ECN=2, slow_start=0, notsent_lowat=128KB, mtu_probing=1)
+tf = os.path.join(cdir, "net/ipv4/tcp_ipv4.c")
+tt = open(tf).read()
+tcp_repls = [
+    ("net->ipv4.sysctl_tcp_fastopen = TFO_CLIENT_ENABLE;", "net->ipv4.sysctl_tcp_fastopen = TFO_CLIENT_ENABLE | TFO_SERVER_ENABLE;"),
+    ("net->ipv4.sysctl_tcp_slow_start_after_idle = 1;", "net->ipv4.sysctl_tcp_slow_start_after_idle = 0;"),
+    ("net->ipv4.sysctl_tcp_notsent_lowat = UINT_MAX;", "net->ipv4.sysctl_tcp_notsent_lowat = 131072;"),
+    ("net->ipv4.sysctl_tcp_mtu_probing = 0;", "net->ipv4.sysctl_tcp_mtu_probing = 1;"),
+]
+for old_t, new_t in tcp_repls:
+    if old_t in tt:
+        tt = tt.replace(old_t, new_t, 1)
+        print(f"NET fix: {new_t}")
+open(tf, "w").write(tt)
 PYEOF
 
-sed -i '/^CONFIG_WQ_POWER_EFFICIENT_DEFAULT/d; /^CONFIG_LRU_GEN_ENABLED/d' "$DEFCONFIG"
+enable_kcfg_if_defined() {
+  local sym="$1"
+  local bare="${sym#CONFIG_}"
+  if grep -RqsE --include='Kconfig*' "^[[:space:]]*(menuconfig|config)[[:space:]]+${bare}([[:space:]]|$)" "$COMMON_DIR"; then
+    sed -i "/^# ${sym} is not set$/d; /^${sym}=/d" "$DEFCONFIG"
+    echo "${sym}=y" >> "$DEFCONFIG"
+    echo "  [+] Enabled ${sym}=y"
+  else
+    echo "  [-] Skipped ${sym} (not declared in Kconfig)"
+  fi
+}
+
+sed -i '/^CONFIG_WQ_POWER_EFFICIENT_DEFAULT/d; /^CONFIG_LRU_GEN_ENABLED/d; /^CONFIG_DEFAULT_FQ/d; /^CONFIG_DEFAULT_PFIFO_FAST/d; /^CONFIG_DEFAULT_NET_SCH=/d' "$DEFCONFIG"
 cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
 CONFIG_LRU_GEN=y
 CONFIG_LRU_GEN_ENABLED=y
+CONFIG_DEFAULT_FQ=y
+CONFIG_DEFAULT_NET_SCH="fq"
 EOF
-summary_ok "Battery & Perf Kernel Defaults" "WQ_POWER_EFFICIENT=y, MGLRU=y, stat_interval=20s, watermark_boost=0 (100% KMI-safe)"
+
+for extra_cfg in \
+  CONFIG_SYN_COOKIES \
+  CONFIG_BPF_UNPRIV_DEFAULT_OFF \
+  CONFIG_NTFS3_FS \
+  CONFIG_INPUT_JOYSTICK \
+  CONFIG_JOYSTICK_XPAD \
+  CONFIG_JOYSTICK_XPAD_FF \
+  CONFIG_HID_PLAYSTATION \
+  CONFIG_PLAYSTATION_FF \
+  CONFIG_HID_NINTENDO \
+  CONFIG_NINTENDO_FF; do
+  enable_kcfg_if_defined "$extra_cfg"
+done
+
+summary_ok "Battery, Gaming & Network Defaults" "WQ_POWER_EFFICIENT=y, MGLRU(1000ms), page_cluster=0, compaction=10, FQ+SYN_COOKIES+TCP low-latency, BPF_UNPRIV_OFF, Gamepad+NTFS3"
 
 # ==============================================================================
 # 6. Disable TCP BIC so ColorOS init cannot override BBRv3 -> bic
@@ -899,6 +1340,21 @@ if [ "$DISABLE_TCP_BIC" = "true" ]; then
   sed -i '/^CONFIG_TCP_CONG_BIC=y/d' "$DEFCONFIG"
   echo "# CONFIG_TCP_CONG_BIC is not set" >> "$DEFCONFIG"
   summary_ok "TCP BBRv3 Lock" "Disabled CONFIG_TCP_CONG_BIC so ColorOS stays on bbr3"
+fi
+
+# ==============================================================================
+# 9. Auto-Verification Check (Config & KMI Sanity)
+# ==============================================================================
+echo "=== [9/9] Auto-Verification Check ==="
+for req in CONFIG_SCHED_BORE=y CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y CONFIG_DEFAULT_FQ=y CONFIG_LRU_GEN_ENABLED=y CONFIG_BOEFFLA_WL_BLOCKER=y; do
+  if grep -q "^${req}$" "$DEFCONFIG"; then
+    echo "  [OK] $req"
+  else
+    echo "  [WARN] Missing in defconfig: $req"
+  fi
+done
+if git -C "$COMMON_DIR" diff --quiet HEAD~1..HEAD -- kernel/sched/features.h 2>/dev/null || ! grep -q "PLACE_REL_DEADLINE" "$COMMON_DIR/kernel/sched/features.h"; then
+  echo "  [OK] kernel/sched/features.h 100% stock (MTK KMI safe)"
 fi
 
 # ==============================================================================
