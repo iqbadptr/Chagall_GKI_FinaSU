@@ -392,27 +392,47 @@ if "futex_waiting" not in fw:
         1,
     )
     m_fw = re.search(
-        r'(if \(!timeout \|\| timeout->task\)\s*\n)(\s*)(freezable_schedule\(\);|schedule\(\);)',
+        r'(if \(!timeout \|\| timeout->task\)\s*\{\s*\n\s*trace_android_vh_futex_sleep_start\(current\);\s*\n)(\s*)(schedule\(\);)',
         fw,
     )
-    assert m_fw, "futex_wait_queue schedule() anchor not found in waitwake.c"
-    ind = m_fw.group(2)
-    sched_call = m_fw.group(3)
-    new_fw = (
-        m_fw.group(1)
-        + "#ifdef CONFIG_SCHED_BORE\n"
-        + f"{ind[:-1] if ind.endswith(chr(9)) else ind}{{\n"
-        + f"{ind}current->bore.futex_waiting = true;\n"
-        + "#endif /* CONFIG_SCHED_BORE */\n"
-        + f"{ind}{sched_call}\n"
-        + "#ifdef CONFIG_SCHED_BORE\n"
-        + f"{ind}current->bore.futex_waiting = false;\n"
-        + f"{ind[:-1] if ind.endswith(chr(9)) else ind}}}\n"
-        + "#endif /* CONFIG_SCHED_BORE */"
-    )
-    fw = fw[:m_fw.start()] + new_fw + fw[m_fw.end():]
-    open(fw_path, "w", encoding="utf-8").write(fw)
-    print(f"BORE v7.0.0: patched futex/waitwake.c ({sched_call})")
+    if m_fw:
+        ind = m_fw.group(2)
+        new_fw = (
+            m_fw.group(1)
+            + "#ifdef CONFIG_SCHED_BORE\n"
+            + f"{ind}current->bore.futex_waiting = true;\n"
+            + "#endif /* CONFIG_SCHED_BORE */\n"
+            + f"{ind}{m_fw.group(3)}\n"
+            + "#ifdef CONFIG_SCHED_BORE\n"
+            + f"{ind}current->bore.futex_waiting = false;\n"
+            + "#endif /* CONFIG_SCHED_BORE */"
+        )
+        fw = fw[:m_fw.start()] + new_fw + fw[m_fw.end():]
+        open(fw_path, "w", encoding="utf-8").write(fw)
+        print("BORE v7.0.0: patched futex/waitwake.c (Android 6.6 vendor-hook block)")
+    else:
+        m_fw2 = re.search(
+            r'(if \(!timeout \|\| timeout->task\)\s*\n)(\s*)(freezable_schedule\(\);|schedule\(\);)',
+            fw,
+        )
+        assert m_fw2, "futex_wait_queue schedule() anchor not found in waitwake.c"
+        ind = m_fw2.group(2)
+        sched_call = m_fw2.group(3)
+        new_fw = (
+            m_fw2.group(1)
+            + "#ifdef CONFIG_SCHED_BORE\n"
+            + f"{ind[:-1] if ind.endswith(chr(9)) else ind}{{\n"
+            + f"{ind}current->bore.futex_waiting = true;\n"
+            + "#endif /* CONFIG_SCHED_BORE */\n"
+            + f"{ind}{sched_call}\n"
+            + "#ifdef CONFIG_SCHED_BORE\n"
+            + f"{ind}current->bore.futex_waiting = false;\n"
+            + f"{ind[:-1] if ind.endswith(chr(9)) else ind}}}\n"
+            + "#endif /* CONFIG_SCHED_BORE */"
+        )
+        fw = fw[:m_fw2.start()] + new_fw + fw[m_fw2.end():]
+        open(fw_path, "w", encoding="utf-8").write(fw)
+        print(f"BORE v7.0.0: patched futex/waitwake.c ({sched_call})")
 print("BORE v7.0.0: patched Kconfig, exit.c, fork.c, futex/waitwake.c")
 
 # ------------------------------------------------------------------
