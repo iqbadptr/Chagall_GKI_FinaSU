@@ -170,7 +170,7 @@ fi
 if [ "$USE_BORE" = "true" ]; then
   echo "=== [2/3] Applying BORE Scheduler v7.0.0 (Android 6.6.118, KMI-safe) ==="
   BORE_P="$LOG_DIR/0001-bore-7.0.0.patch"
-  curl -fsSL "https://raw.githubusercontent.com/firelzrd/bore-scheduler/main/patches/stable/0001-linux6.12.37-bore-7.0.0.patch" -o "$BORE_P"
+  curl -fsSL "https://raw.githubusercontent.com/firelzrd/bore-scheduler/1e2f57ad74e8b8b1d315c03b7abd8d74e40448b4/patches/stable/0001-linux6.12.37-bore-7.0.0.patch" -o "$BORE_P"
 
   if python3 - "$COMMON_DIR" "$BORE_P" > "$LOG_DIR/bore.log" 2>&1 << 'PYEOF'
 import sys, os, re
