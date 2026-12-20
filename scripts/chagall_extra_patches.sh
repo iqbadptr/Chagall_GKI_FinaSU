@@ -75,7 +75,7 @@ if [ "$MERGE_LINUX_6_6_166" = "true" ]; then
   patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$P166" > "$LOG_DIR/linux_6_6_166.log" 2>&1 || true
   REJS=$(find "$COMMON_DIR" -name '*.rej' | wc -l)
   echo "Linux 6.6.166 merge done (skipped/rejected hunks: $REJS)"
-  find "$COMMON_DIR" \( -name '*.rej' -o -name '*.orig' \) -delete
+  find "$COMMON_DIR" \( -name '*.rej' -o \( -name '*.orig' ! -name 'gki_defconfig.orig' \) \) -delete
   sed -i 's/^SUBLEVEL = 165$/SUBLEVEL = 166/' "$COMMON_DIR/Makefile"
   git_checkpoint "linux-6.6.166-merged"
   summary_ok "Linux 6.6.166 Merge" "Merged kernel.org patch-6.6.165-166.xz (SUBLEVEL=166, skipped=$REJS)"
