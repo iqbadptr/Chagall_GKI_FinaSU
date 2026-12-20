@@ -71,7 +71,7 @@ if [ "$USE_ADIOS" = "true" ]; then
   echo "=== [1/3] Applying ADIOS I/O Scheduler (6.6 compat + Default) ==="
   ADIOS_P1="$LOG_DIR/0001-adios.patch"
   ADIOS_P2="$LOG_DIR/0002-adios-default.patch"
-  curl -fsSL "https://raw.githubusercontent.com/firelzrd/adios/main/patches/stable/0001-linux6.12.44-ADIOS-3.3.0.patch" -o "$ADIOS_P1"
+  curl -fsSL "https://raw.githubusercontent.com/firelzrd/adios/main/patches/testing/0001-6.12.44-adios-v4.0.0-rc1.patch" -o "$ADIOS_P1"
   curl -fsSL "https://raw.githubusercontent.com/firelzrd/adios/main/patches/0002-Make-ADIOS-the-Default-I-O-scheduler.patch" -o "$ADIOS_P2"
 
   patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$ADIOS_P1" > "$LOG_DIR/adios_p1.log" 2>&1 || true
@@ -153,7 +153,7 @@ CONFIG_MQ_IOSCHED_ADIOS=y
 CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y
 EOF
     git_checkpoint "adios-applied"
-    summary_ok "ADIOS I/O Scheduler" "Enabled (6.6 backport) & set as default MQ I/O scheduler"
+    summary_ok "ADIOS I/O Scheduler v4.0.0-rc1" "Enabled (6.6 backport) & set as default MQ I/O scheduler"
   else
     if [ "$SKIP_INCOMPATIBLE" = "true" ]; then
       git_rollback "ADIOS I/O Scheduler"
@@ -168,9 +168,9 @@ fi
 # 2. BORE CPU Scheduler v7.0.0 (Backported to Android 6.6.118, Zero-Byte-Shift KMI-safe)
 # ==============================================================================
 if [ "$USE_BORE" = "true" ]; then
-  echo "=== [2/3] Applying BORE Scheduler v7.0.0 (Android 6.6.118, KMI-safe) ==="
+  echo "=== [2/3] Applying BORE Scheduler v7.0.4 (Android 6.6.118, KMI-safe) ==="
   BORE_P="$LOG_DIR/0001-bore-7.0.0.patch"
-  curl -fsSL "https://raw.githubusercontent.com/firelzrd/bore-scheduler/1e2f57ad74e8b8b1d315c03b7abd8d74e40448b4/patches/stable/0001-linux6.12.37-bore-7.0.0.patch" -o "$BORE_P"
+  curl -fsSL "https://raw.githubusercontent.com/firelzrd/bore-scheduler/main/patches/stable/0001-linux6.12.37-bore-7.0.4.patch" -o "$BORE_P"
 
   if python3 - "$COMMON_DIR" "$BORE_P" > "$LOG_DIR/bore.log" 2>&1 << 'PYEOF'
 import sys, os, re
@@ -248,7 +248,7 @@ bore_c = bore_c.replace(
     1,
 )
 open(os.path.join(cdir, "kernel/sched/bore.c"), "w", encoding="utf-8").write(bore_c)
-print("BORE v7.0.0: extracted & adapted bore.h and bore.c for Linux 6.6")
+print("BORE v7.0.4: extracted & adapted bore.h and bore.c for Linux 6.6")
 
 # ------------------------------------------------------------------
 # B) include/linux/sched.h (ZERO-BYTE-SHIFT KMI-SAFE!)
@@ -317,7 +317,7 @@ ts_kabi_new = """#if defined(CONFIG_SCHED_BORE) && !defined(__GENKSYMS__)
 assert ts_kabi_old in sh, "ANDROID_KABI_RESERVE(3..7) not found in struct task_struct"
 sh = sh.replace(ts_kabi_old, ts_kabi_new, 1)
 open(sh_path, "w", encoding="utf-8").write(sh)
-print("BORE v7.0.0: patched include/linux/sched.h (0-byte shift, sched_entity untouched!)")
+print("BORE v7.0.4: patched include/linux/sched.h (0-byte shift, sched_entity untouched!)")
 
 # ------------------------------------------------------------------
 # C) init/Kconfig & kernel/Kconfig.hz
@@ -380,7 +380,7 @@ if "linux/sched/bore.h" not in fk:
     open(fk_path, "w", encoding="utf-8").write(fk)
 
 # ------------------------------------------------------------------
-# E) kernel/futex/waitwake.c (BORE v7.0.0 Futex Wakeup Boost)
+# E) kernel/futex/waitwake.c (BORE v7.0.4 Futex Wakeup Boost)
 # ------------------------------------------------------------------
 fw_path = os.path.join(cdir, "kernel/futex/waitwake.c")
 fw = open(fw_path, encoding="utf-8").read()
@@ -409,7 +409,7 @@ if "futex_waiting" not in fw:
         )
         fw = fw[:m_fw.start()] + new_fw + fw[m_fw.end():]
         open(fw_path, "w", encoding="utf-8").write(fw)
-        print("BORE v7.0.0: patched futex/waitwake.c (Android 6.6 vendor-hook block)")
+        print("BORE v7.0.4: patched futex/waitwake.c (Android 6.6 vendor-hook block)")
     else:
         m_fw2 = re.search(
             r'(if \(!timeout \|\| timeout->task\)\s*\n)(\s*)(freezable_schedule\(\);|schedule\(\);)',
@@ -432,8 +432,8 @@ if "futex_waiting" not in fw:
         )
         fw = fw[:m_fw2.start()] + new_fw + fw[m_fw2.end():]
         open(fw_path, "w", encoding="utf-8").write(fw)
-        print(f"BORE v7.0.0: patched futex/waitwake.c ({sched_call})")
-print("BORE v7.0.0: patched Kconfig, exit.c, fork.c, futex/waitwake.c")
+        print(f"BORE v7.0.4: patched futex/waitwake.c ({sched_call})")
+print("BORE v7.0.4: patched Kconfig, exit.c, fork.c, futex/waitwake.c")
 
 # ------------------------------------------------------------------
 # F) kernel/sched/Makefile, build_utility.c, core.c, sched.h
@@ -493,7 +493,7 @@ if "sched_update_min_base_slice" not in sch:
     assert old_s2 in sch, "sysctl_sched_base_slice decl not found in sched.h"
     sch = sch.replace(old_s2, new_s2, 1)
     open(sch_path, "w", encoding="utf-8").write(sch)
-print("BORE v7.0.0: patched Makefile, build_utility.c, core.c, sched.h")
+print("BORE v7.0.4: patched Makefile, build_utility.c, core.c, sched.h")
 
 # ------------------------------------------------------------------
 # G) kernel/sched/debug.c
@@ -571,10 +571,10 @@ DEFINE_SYSCTL_SCHED_FUNC(min_base_slice, min_base_slice)
     if old_d3 in dbg:
         dbg = dbg.replace(old_d3, new_d3, 1)
     open(dbg_path, "w", encoding="utf-8").write(dbg)
-print("BORE v7.0.0: patched kernel/sched/debug.c")
+print("BORE v7.0.4: patched kernel/sched/debug.c")
 
 # ------------------------------------------------------------------
-# H) kernel/sched/fair.c (Android 6.6.118 EEVDF + BORE v7.0.0)
+# H) kernel/sched/fair.c (Android 6.6.118 EEVDF + BORE v7.0.4)
 # ------------------------------------------------------------------
 fp = os.path.join(cdir, "kernel/sched/fair.c")
 fair = open(fp, encoding="utf-8").read()
@@ -691,7 +691,8 @@ bore_dtf = """
 \t\tif (b_cfs_rq->curr == se)
 \t\t\tupdate_curr(b_cfs_rq);
 \t\tbore_note_sleep(p, rq_clock(rq));
-\t\trestart_burst_bore(p);
+\t\tif (p->in_iowait || !(READ_ONCE(p->__state) & TASK_UNINTERRUPTIBLE))
+\t\t\trestart_burst_bore(p);
 \t}
 #endif /* CONFIG_SCHED_BORE */"""
 fair = fair[:m_dtf.end()] + bore_dtf + fair[m_dtf.end():]
@@ -727,24 +728,24 @@ fair = fair[:m_ytf.start(2)] + bore_ytf + fair[m_ytf.end(2):]
 # 12) switched_to_fair(): reset_task_bore(p)
 m_stf = re.search(r'(static void switched_to_fair\(struct rq \*rq, struct task_struct \*p\).*?attach_task_cfs_rq\(p\);)', fair, re.DOTALL)
 assert m_stf, "switched_to_fair anchor not found in fair.c"
-fair = fair[:m_stf.end()] + "\n#ifdef CONFIG_SCHED_BORE\n\treset_task_bore(p);\n#endif /* CONFIG_SCHED_BORE */" + fair[m_stf.end():]
+fair = fair[:m_stf.end()] + "\n#ifdef CONFIG_SCHED_BORE\n\treset_task_bore(p);\n\tset_load_weight(p, true);\n#endif /* CONFIG_SCHED_BORE */" + fair[m_stf.end():]
 
 open(fp, "w", encoding="utf-8").write(fair)
-print("BORE v7.0.0: patched kernel/sched/fair.c cleanly (6.6 EEVDF + KMI-safe!)")
+print("BORE v7.0.4: patched kernel/sched/fair.c cleanly (6.6 EEVDF + KMI-safe!)")
 PYEOF
   then
     cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_SCHED_BORE=y
 EOF
     git_checkpoint "bore-v7-applied"
-    summary_ok "BORE Scheduler v7.0.0" "Backported to 6.6.118 (Futex boost, sleep credit, lockless cache, 0-byte-shift KMI-safe)"
+    summary_ok "BORE Scheduler v7.0.4" "Backported to 6.6.118 (Futex boost, sleep credit, lockless cache, 0-byte-shift KMI-safe)"
   else
-    echo "BORE v7.0.0 patching failed:"
+    echo "BORE v7.0.4 patching failed:"
     cat "$LOG_DIR/bore.log"
     if [ "$SKIP_INCOMPATIBLE" = "true" ]; then
-      git_rollback "BORE Scheduler v7.0.0"
+      git_rollback "BORE Scheduler v7.0.4"
     else
-      echo "::error::BORE v7.0.0 patch failed"
+      echo "::error::BORE v7.0.4 patch failed"
       exit 1
     fi
   fi
