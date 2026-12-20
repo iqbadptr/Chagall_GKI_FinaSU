@@ -127,6 +127,10 @@ on:
         required: false
         type: boolean
         default: false
+      merge_linux_6_6_166:
+        type: boolean
+        required: false
+        default: false
       use_bore:
         required: false
         type: boolean
@@ -1795,6 +1799,7 @@ jobs:
         working-directory: ${{ env.KERNEL_ROOT }}
         env:
           USE_ADIOS: ${{ inputs.use_adios }}
+          MERGE_LINUX_6_6_166: ${{ inputs.merge_linux_6_6_166 }}
           USE_BORE: ${{ inputs.use_bore }}
           USE_REFLEX: ${{ inputs.use_reflex }}
           USE_SMARTUTIL: ${{ inputs.use_smartutil }}
