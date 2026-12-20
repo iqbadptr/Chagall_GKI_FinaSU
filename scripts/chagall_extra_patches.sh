@@ -83,7 +83,7 @@ if [ "$MERGE_LINUX_6_6_166" = "true" ]; then
     git -C "$COMMON_DIR" checkout -- "$rel_f" 2>/dev/null || true
   done
   # Also revert mm/memory.c & kernel/events/core.c if partial GKI conflict occurred
-  git -C "$COMMON_DIR" checkout -- mm/memory.c mm/mmu_gather.c include/asm-generic/tlb.h kernel/events/core.c drivers/gpio/ include/linux/gpio/ drivers/usb/dwc3/ include/net/xfrm.h net/xfrm/ net/ipv4/icmp.c net/ipv4/ip_vti.c net/ipv4/netfilter.c net/ipv6/icmp.c net/ipv6/ip6_vti.c net/ipv6/netfilter.c net/netfilter/nf_nat_proto.c 2>/dev/null || true
+  git -C "$COMMON_DIR" checkout -- mm/memory.c mm/mmu_gather.c include/asm-generic/tlb.h kernel/events/core.c drivers/gpio/ include/linux/gpio/ drivers/usb/dwc3/ include/net/xfrm.h net/xfrm/ net/ipv4/icmp.c net/ipv4/ip_vti.c net/ipv4/netfilter.c net/ipv6/icmp.c net/ipv6/ip6_vti.c net/ipv6/netfilter.c net/netfilter/nf_nat_proto.c net/core/flow_dissector.c include/net/flow_dissector.h 2>/dev/null || true
   echo "Linux 6.6.166 merge done (reverted conflicted files: $REJS)"
   find "$COMMON_DIR" \( -name '*.rej' -o \( -name '*.orig' ! -name 'gki_defconfig.orig' \) \) -delete
   sed -i 's/^SUBLEVEL = 165$/SUBLEVEL = 166/' "$COMMON_DIR/Makefile"
