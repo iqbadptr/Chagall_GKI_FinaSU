@@ -83,7 +83,7 @@ if [ "$MERGE_LINUX_6_6_166" = "true" ]; then
     git -C "$COMMON_DIR" checkout -- "$rel_f" 2>/dev/null || true
   done
   # Also revert mm/memory.c & kernel/events/core.c if partial GKI conflict occurred
-  git -C "$COMMON_DIR" checkout -- mm/memory.c kernel/events/core.c 2>/dev/null || true
+  git -C "$COMMON_DIR" checkout -- mm/memory.c include/asm-generic/tlb.h kernel/events/core.c 2>/dev/null || true
   echo "Linux 6.6.166 merge done (reverted conflicted files: $REJS)"
   find "$COMMON_DIR" \( -name '*.rej' -o \( -name '*.orig' ! -name 'gki_defconfig.orig' \) \) -delete
   sed -i 's/^SUBLEVEL = 165$/SUBLEVEL = 166/' "$COMMON_DIR/Makefile"
