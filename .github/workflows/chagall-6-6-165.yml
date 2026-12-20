@@ -81,7 +81,7 @@ on:
         description: "Identitas kernel resmi Google GKI agar Strong Integrity bersih"
         required: false
         type: string
-        default: "-android15-8-gc4127a25dcf3-ab15863337-4k"
+        default: "6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k"
 
 jobs:
   get-ksu-manager:
