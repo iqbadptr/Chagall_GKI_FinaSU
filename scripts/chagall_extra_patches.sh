@@ -493,6 +493,26 @@ if "sched_update_min_base_slice" not in sch:
     assert old_s2 in sch, "sysctl_sched_base_slice decl not found in sched.h"
     sch = sch.replace(old_s2, new_s2, 1)
     open(sch_path, "w", encoding="utf-8").write(sch)
+# Expose set_load_weight for BORE v7.0.4 switched_to_fair() (static in 6.6, extern in 6.12)
+cp_slw = os.path.join(cdir, "kernel/sched/core.c")
+core_txt = open(cp_slw, encoding="utf-8").read()
+if "static void set_load_weight(struct task_struct *p, bool update_load)" in core_txt:
+    core_txt = core_txt.replace(
+        "static void set_load_weight(struct task_struct *p, bool update_load)",
+        "void set_load_weight(struct task_struct *p, bool update_load)",
+        1,
+    )
+    open(cp_slw, "w", encoding="utf-8").write(core_txt)
+sp_slw = os.path.join(cdir, "kernel/sched/sched.h")
+sh_txt = open(sp_slw, encoding="utf-8").read()
+if "extern void set_load_weight(struct task_struct *p, bool update_load);" not in sh_txt:
+    sh_txt = sh_txt.replace(
+        "extern void sched_update_min_base_slice(void);",
+        "extern void sched_update_min_base_slice(void);\nextern void set_load_weight(struct task_struct *p, bool update_load);",
+        1,
+    )
+    open(sp_slw, "w", encoding="utf-8").write(sh_txt)
+
 print("BORE v7.0.4: patched Makefile, build_utility.c, core.c, sched.h")
 
 # ------------------------------------------------------------------
