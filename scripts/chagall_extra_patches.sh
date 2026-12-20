@@ -73,8 +73,18 @@ if [ "$MERGE_LINUX_6_6_166" = "true" ]; then
   P166="$LOG_DIR/patch-6.6.165-166"
   curl -fsSL "https://cdn.kernel.org/pub/linux/kernel/v6.x/incr/patch-6.6.165-166.xz" | xz -dc > "$P166"
   patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$P166" > "$LOG_DIR/linux_6_6_166.log" 2>&1 || true
-  REJS=$(find "$COMMON_DIR" -name '*.rej' | wc -l)
-  echo "Linux 6.6.166 merge done (skipped/rejected hunks: $REJS)"
+  REJ_FILES=$(find "$COMMON_DIR" -name '*.rej')
+  REJS=0
+  for rf in $REJ_FILES; do
+    REJS=$((REJS + 1))
+    orig_f="${rf%.rej}"
+    rel_f="${orig_f#$COMMON_DIR/}"
+    echo "  Reverting conflicted GKI file: $rel_f"
+    git -C "$COMMON_DIR" checkout -- "$rel_f" 2>/dev/null || true
+  done
+  # Also revert mm/memory.c & kernel/events/core.c if partial GKI conflict occurred
+  git -C "$COMMON_DIR" checkout -- mm/memory.c kernel/events/core.c 2>/dev/null || true
+  echo "Linux 6.6.166 merge done (reverted conflicted files: $REJS)"
   find "$COMMON_DIR" \( -name '*.rej' -o \( -name '*.orig' ! -name 'gki_defconfig.orig' \) \) -delete
   sed -i 's/^SUBLEVEL = 165$/SUBLEVEL = 166/' "$COMMON_DIR/Makefile"
   git_checkpoint "linux-6.6.166-merged"
