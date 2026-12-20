@@ -333,16 +333,38 @@ jobs:
 
           echo "克隆 AnyKernel3..."
           git clone https://github.com/WildKernels/AnyKernel3.git -b "$ANYKERNEL_BRANCH"
-          rm -rf AnyKernel3/.git
+          rm -rf AnyKernel3/.git AnyKernel3/banner
 
-          cat > AnyKernel3/anykernel.sh << 'AK3EOF'
+          AK3_KVER="${{ inputs.kernel_version }}.${{ inputs.display_sub || inputs.sub_level }}"
+          AK3_ROOT="${{ inputs.ksu_variant }}"
+          [ "${{ inputs.enable_susfs }}" = "true" ] && AK3_ROOT="${AK3_ROOT} + SUSFS"
+
+          AK3_SCHED=""
+          [ "${{ inputs.use_bore }}" = "true" ] && AK3_SCHED="BORE v7"
+          if [ "${{ inputs.use_adios }}" = "true" ]; then
+            AK3_SCHED="${AK3_SCHED:+${AK3_SCHED} | }ADIOS"
+          fi
+          [ -z "$AK3_SCHED" ] && AK3_SCHED="Stock EEVDF"
+
+          AK3_GOVS="sugov_ext"
+          [ "${{ inputs.use_reflex }}" = "true" ] && AK3_GOVS="${AK3_GOVS}, reflex"
+          [ "${{ inputs.use_smartutil }}" = "true" ] && AK3_GOVS="${AK3_GOVS}, smartutil"
+
+          AK3_EXTRAS=""
+          [ "${{ inputs.use_net_enhance }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }BBRv3"
+          [ "${{ inputs.use_boeffla }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }Boeffla"
+          [ "${{ inputs.use_bbg }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }BBG"
+          [ "${{ inputs.use_nomount }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }NoMount"
+          [ -z "$AK3_EXTRAS" ] && AK3_EXTRAS="Standard"
+
+          cat > AnyKernel3/anykernel.sh << AK3EOF
           ### AnyKernel3 Ramdisk Mod Script
           ## osm0sis @ xda-developers
 
           ### AnyKernel setup
           # global properties
           properties() { '
-          kernel.string=Chagall GKI Kernel by Adi Putra
+          kernel.string=Chagall GKI
           do.devicecheck=0
           do.modules=0
           do.systemless=0
@@ -372,8 +394,8 @@ jobs:
           . tools/ak3-core.sh
 
           # GKI check
-          kernel_version=$(cat /proc/version | awk -F '-' '{print $1}' | awk '{print $3}')
-          case $kernel_version in
+          kernel_version=\$(cat /proc/version | awk -F '-' '{print \$1}' | awk '{print \$3}')
+          case \$kernel_version in
               5.10*) ksu_supported=true ;;
               5.15*) ksu_supported=true ;;
               6.1*) ksu_supported=true ;;
@@ -383,17 +405,22 @@ jobs:
           esac
 
           ui_print " "
-          ui_print "================================================"
-          ui_print "  Chagall GKI Kernel by Adi Putra"
-          ui_print "  GKI 6.6.118 | FinaSU + SUSFS + BORE v7 + ADIOS"
-          ui_print "================================================"
-          ui_print "  -> GKI Supported: $ksu_supported"
-          $ksu_supported || abort "  -> Non-GKI device, abort."
+          ui_print "----------------------------------------"
+          ui_print "  Chagall GKI"
+          ui_print "  Kernel  : ${AK3_KVER} (${{ inputs.android_version }})"
+          ui_print "  Root    : ${AK3_ROOT}"
+          ui_print "  Sched   : ${AK3_SCHED}"
+          ui_print "  Govs    : ${AK3_GOVS}"
+          ui_print "  Extras  : ${AK3_EXTRAS}"
+          ui_print "  Author  : Adi Putra"
+          ui_print "----------------------------------------"
+          ui_print "  GKI Supported: \$ksu_supported"
+          \$ksu_supported || abort "  Non-GKI device, abort."
 
           # boot install
           split_boot
 
-          if [ -f "$SPLITIMG/ramdisk.cpio" ]; then
+          if [ -f "\$SPLITIMG/ramdisk.cpio" ]; then
               unpack_ramdisk
               write_boot
           else
@@ -401,7 +428,7 @@ jobs:
           fi
 
           ui_print " "
-          ui_print "  Done! Chagall GKI Kernel by Adi Putra installed."
+          ui_print "  Chagall GKI installed successfully."
           ui_print " "
           AK3EOF
           chmod +x AnyKernel3/anykernel.sh
