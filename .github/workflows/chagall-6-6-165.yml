@@ -81,7 +81,7 @@ on:
         description: "Identitas kernel resmi Google GKI agar Strong Integrity bersih"
         required: false
         type: string
-        default: "6.6.118-android15-8-gc4127a25dcf3-ab15863337-4k"
+        default: ""
 
 jobs:
   get-ksu-manager:
@@ -123,7 +123,7 @@ jobs:
       skip_incompatible: ${{ inputs.skip_incompatible }}
       artifact_upload_mode: "上传全部"
       version: ${{ inputs.custom_version }}
-      build_time: "Wed Jul 15 13:58:53 UTC 2026"
+      build_time: ""
       use_adios: ${{ inputs.use_adios }}
       use_bore: ${{ inputs.use_bore }}
       use_reflex: ${{ inputs.use_reflex }}
