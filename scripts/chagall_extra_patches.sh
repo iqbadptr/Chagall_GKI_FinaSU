@@ -209,7 +209,7 @@ bore_c = extract_new_file(raw, "kernel/sched/bore.c")
 bore_c = bore_c.replace("const struct ctl_table *table", "struct ctl_table *table")
 # 2) Linux 6.6 locking: replace scoped_guard(write_lock_irq, &tasklist_lock) with classic write_lock_irq/unlock
 old_guard = """\tscoped_guard(write_lock_irq, &tasklist_lock)
-\tfor_each_process(task) {
+\tfor_each_process_thread(process, task) {
 \t\tif (!task_is_bore_eligible(task)) continue;
 \t\trq = task_rq_lock(task, &rf);
 \t\tupdate_rq_clock(rq);
@@ -217,7 +217,7 @@ old_guard = """\tscoped_guard(write_lock_irq, &tasklist_lock)
 \t\ttask_rq_unlock(rq, task, &rf);
 \t}"""
 new_guard = """\twrite_lock_irq(&tasklist_lock);
-\tfor_each_process(task) {
+\tfor_each_process_thread(process, task) {
 \t\tif (!task_is_bore_eligible(task)) continue;
 \t\trq = task_rq_lock(task, &rf);
 \t\tupdate_rq_clock(rq);
