@@ -13,6 +13,7 @@ USE_ZRAM_LZ4K_DEFAULT="${USE_ZRAM_LZ4K_DEFAULT:-true}"
 USE_ZRAM_LZ4K_OPLUS_DEFAULT="${USE_ZRAM_LZ4K_OPLUS_DEFAULT:-false}"
 DISABLE_TCP_BIC="${DISABLE_TCP_BIC:-true}"
 SKIP_INCOMPATIBLE="${SKIP_INCOMPATIBLE:-true}"
+MERGE_LINUX_6_6_166="${MERGE_LINUX_6_6_166:-false}"
 
 COMMON_DIR="${KERNEL_ROOT}/common"
 LOG_DIR="${GITHUB_WORKSPACE}/build-logs/chagall-patches"
@@ -63,6 +64,22 @@ if [ -d "$COMMON_DIR/.git" ]; then
 fi
 
 git_checkpoint "before-chagall-extras"
+
+# ==============================================================================
+# 0. Optional: Merge kernel.org Linux 6.6.165 -> 6.6.166 incremental patch
+# ==============================================================================
+if [ "$MERGE_LINUX_6_6_166" = "true" ]; then
+  echo "=== [0] Merging kernel.org patch-6.6.165-166.xz onto android15-6.6-lts ==="
+  P166="$LOG_DIR/patch-6.6.165-166"
+  curl -fsSL "https://cdn.kernel.org/pub/linux/kernel/v6.x/incr/patch-6.6.165-166.xz" | xz -dc > "$P166"
+  patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$P166" > "$LOG_DIR/linux_6_6_166.log" 2>&1 || true
+  REJS=$(find "$COMMON_DIR" -name '*.rej' | wc -l)
+  echo "Linux 6.6.166 merge done (skipped/rejected hunks: $REJS)"
+  find "$COMMON_DIR" \( -name '*.rej' -o -name '*.orig' \) -delete
+  sed -i 's/^SUBLEVEL = 165$/SUBLEVEL = 166/' "$COMMON_DIR/Makefile"
+  git_checkpoint "linux-6.6.166-merged"
+  summary_ok "Linux 6.6.166 Merge" "Merged kernel.org patch-6.6.165-166.xz (SUBLEVEL=166, skipped=$REJS)"
+fi
 
 # ==============================================================================
 # 1. ADIOS I/O Scheduler (Linux 6.6 backport + Default MQ I/O Scheduler)
