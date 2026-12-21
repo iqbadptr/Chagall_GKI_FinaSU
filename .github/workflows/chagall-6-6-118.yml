@@ -1,4 +1,4 @@
-name: Chagall (Xiaomi 17T) - 6.6.118 Daily Stable (FinaSU v2.1.0 + SUSFS 2.4.0)
+name: Chagall (Xiaomi 17T) - 6.6.118 Daily Stable (FinaSU v2.1.1 + SUSFS 2.4.0)
 
 permissions:
   contents: write
@@ -85,7 +85,7 @@ on:
 
 jobs:
   get-ksu-manager:
-    name: Fetch FinaSU v2.1.0 Manager Metadata
+    name: Fetch FinaSU v2.1.1 Manager Metadata
     uses: ./.github/workflows/get-manager.yml
     with:
       kernelsu_variant: FinaSU
@@ -93,7 +93,7 @@ jobs:
       ksu_mode: "skip_susfs_mod"
 
   build-chagall-6-6-118:
-    name: "Chagall 6.6.118-android15-8 Final Daily (FinaSU v2.1.0 + BORE 7.0.4 + ADIOS 4)"
+    name: "Chagall 6.6.118-android15-8 Final Daily (FinaSU v2.1.1 + BORE 7.0.4 + ADIOS 4)"
     needs: get-ksu-manager
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/build.yml
@@ -107,6 +107,7 @@ jobs:
       ksu_commit: ${{ needs.get-ksu-manager.outputs.ksuCommit || 'ca5a41019459f185e9308ef7674ff5940cd2bb61' }}
       ksu_cert_size: ${{ needs.get-ksu-manager.outputs.managerCertSize || '0x02cc' }}
       ksu_cert_hash: ${{ needs.get-ksu-manager.outputs.managerCertHash || '2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458' }}
+      ksu_version_label: ${{ needs.get-ksu-manager.outputs.channelTag }}
       enable_susfs: true
       ksu_mode: "关闭"
       use_bbg: ${{ inputs.use_bbg }}
