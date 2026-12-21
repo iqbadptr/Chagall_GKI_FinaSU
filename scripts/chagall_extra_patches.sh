@@ -1458,4 +1458,35 @@ PYEOF
   fi
 done
 
+# ==============================================================================
+# 8. Skip MediaTek mkp.ko init on 6.6.120+ GKI (Fixes Camera & VCodec freeze!)
+# ==============================================================================
+MOD_MAIN="$COMMON_DIR/kernel/module/main.c"
+if [ -f "$MOD_MAIN" ]; then
+  python3 - "$MOD_MAIN" << 'PYEOF'
+import sys
+p = sys.argv[1]
+txt = open(p).read()
+marker = 'if (!strcmp(mod->name, "mkp"))'
+if marker not in txt:
+    old = "\tif (mod->init != NULL)\n\t\tret = do_one_initcall(mod->init);"
+    new = (
+        '\tif (!strcmp(mod->name, "mkp")) {\n'
+        '\t\tpr_info("chagall: skipping mkp.ko init for MTK camera/vcodec stability\\n");\n'
+        '\t\tret = 0;\n'
+        '\t} else if (mod->init != NULL)\n'
+        '\t\tret = do_one_initcall(mod->init);'
+    )
+    if old in txt:
+        txt = txt.replace(old, new, 1)
+        open(p, "w").write(txt)
+        print("MKP Skip fix: patched kernel/module/main.c do_init_module() cleanly")
+    else:
+        print("WARN: could not find do_one_initcall(mod->init) anchor in kernel/module/main.c")
+else:
+    print("MKP Skip fix: already present in kernel/module/main.c")
+PYEOF
+  summary_ok "MTK MKP Skip" "Skipped mkp.ko init in do_init_module() to prevent camera/vcodec freeze on GKI 6.6+"
+fi
+
 echo "=== Chagall Extra Patches Step Finished ==="
