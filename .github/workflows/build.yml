@@ -50,6 +50,11 @@ on:
         required: false
         type: string
         default: ""
+      ksu_version_label:
+        description: "Optional manager release tag label for AnyKernel3 banner"
+        required: false
+        type: string
+        default: ""
 
       # ==================== 可选配置 ====================
       version:
@@ -336,7 +341,8 @@ jobs:
           rm -rf AnyKernel3/.git AnyKernel3/banner
 
           AK3_KVER="${{ inputs.kernel_version }}.${{ inputs.display_sub || inputs.sub_level }}"
-          AK3_ROOT="${{ inputs.ksu_variant }} v2.1.0"
+          AK3_KSU_TAG="${{ inputs.ksu_version_label }}"
+          AK3_ROOT="${{ inputs.ksu_variant }}${AK3_KSU_TAG:+ ${AK3_KSU_TAG}}"
           [ "${{ inputs.enable_susfs }}" = "true" ] && AK3_ROOT="${AK3_ROOT} + SUSFS v2.4.0"
 
           AK3_SCHED=""
@@ -408,7 +414,9 @@ jobs:
 
           ui_print " "
           ui_print "========================================"
-          ui_print "  Chagall GKI"
+          ui_print "     ╔═╗┬ ┬┌─┐┌─┐┌─┐┬  ┬   ╔═╗╦╔═╦"
+          ui_print "     ║  ├─┤├─┤│ ┬├─┤│  │   ║ ╦╠╩╗║"
+          ui_print "     ╚═╝┴ ┴┴ ┴└─┘┴ ┴┴─┘┴─┘ ╚═╝╩ ╩╩"
           ui_print "========================================"
           ui_print "  Kernel  : ${AK3_KVER} (${{ inputs.android_version }})"
           ui_print "  Root    : ${AK3_ROOT}"
