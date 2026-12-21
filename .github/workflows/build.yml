@@ -336,25 +336,27 @@ jobs:
           rm -rf AnyKernel3/.git AnyKernel3/banner
 
           AK3_KVER="${{ inputs.kernel_version }}.${{ inputs.display_sub || inputs.sub_level }}"
-          AK3_ROOT="${{ inputs.ksu_variant }}"
-          [ "${{ inputs.enable_susfs }}" = "true" ] && AK3_ROOT="${AK3_ROOT} + SUSFS"
+          AK3_ROOT="${{ inputs.ksu_variant }} v2.1.0"
+          [ "${{ inputs.enable_susfs }}" = "true" ] && AK3_ROOT="${AK3_ROOT} + SUSFS v2.4.0"
 
           AK3_SCHED=""
-          [ "${{ inputs.use_bore }}" = "true" ] && AK3_SCHED="BORE v7"
+          [ "${{ inputs.use_bore }}" = "true" ] && AK3_SCHED="BORE v7.0.4"
           if [ "${{ inputs.use_adios }}" = "true" ]; then
-            AK3_SCHED="${AK3_SCHED:+${AK3_SCHED} | }ADIOS"
+            AK3_SCHED="${AK3_SCHED:+${AK3_SCHED} | }ADIOS v4.0.0-rc1"
           fi
           [ -z "$AK3_SCHED" ] && AK3_SCHED="Stock EEVDF"
 
           AK3_GOVS="sugov_ext"
-          [ "${{ inputs.use_reflex }}" = "true" ] && AK3_GOVS="${AK3_GOVS}, reflex"
-          [ "${{ inputs.use_smartutil }}" = "true" ] && AK3_GOVS="${AK3_GOVS}, smartutil"
+          [ "${{ inputs.use_reflex }}" = "true" ] && AK3_GOVS="${AK3_GOVS}, Reflex v0.4.0"
+          [ "${{ inputs.use_smartutil }}" = "true" ] && AK3_GOVS="${AK3_GOVS}, Smartutil v0.3.0"
+
+          AK3_NET="Stock"
+          [ "${{ inputs.use_net_enhance }}" = "true" ] && AK3_NET="BBRv3 + FQ"
 
           AK3_EXTRAS=""
-          [ "${{ inputs.use_net_enhance }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }BBRv3"
-          [ "${{ inputs.use_boeffla }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }Boeffla"
+          [ "${{ inputs.use_boeffla }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }Boeffla v1.1.0"
           [ "${{ inputs.use_bbg }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }BBG"
-          [ "${{ inputs.use_nomount }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }NoMount"
+          [ "${{ inputs.use_nomount }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }NoMount v2.4.0"
           [ -z "$AK3_EXTRAS" ] && AK3_EXTRAS="Standard"
 
           cat > AnyKernel3/anykernel.sh << AK3EOF
@@ -405,15 +407,17 @@ jobs:
           esac
 
           ui_print " "
-          ui_print "----------------------------------------"
+          ui_print "========================================"
           ui_print "  Chagall GKI"
+          ui_print "========================================"
           ui_print "  Kernel  : ${AK3_KVER} (${{ inputs.android_version }})"
           ui_print "  Root    : ${AK3_ROOT}"
           ui_print "  Sched   : ${AK3_SCHED}"
           ui_print "  Govs    : ${AK3_GOVS}"
+          ui_print "  Network : ${AK3_NET}"
           ui_print "  Extras  : ${AK3_EXTRAS}"
           ui_print "  Author  : Adi Putra"
-          ui_print "----------------------------------------"
+          ui_print "========================================"
           ui_print "  GKI Supported: \$ksu_supported"
           \$ksu_supported || abort "  Non-GKI device, abort."
 
