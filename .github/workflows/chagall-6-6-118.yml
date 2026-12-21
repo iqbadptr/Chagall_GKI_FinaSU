@@ -1,4 +1,4 @@
-name: Chagall (Xiaomi 17T) - 6.6.118 FinaSU + SUSFS 2.4.0
+name: Chagall (Xiaomi 17T) - 6.6.118 Daily Stable (FinaSU v2.1.0 + SUSFS 2.4.0)
 
 permissions:
   contents: write
@@ -8,12 +8,12 @@ on:
   workflow_dispatch:
     inputs:
       use_adios:
-        description: "ADIOS v3.3.0 I/O Scheduler (Default MQ I/O)"
+        description: "ADIOS v4.0.0-rc1 I/O Scheduler (Default MQ I/O)"
         required: true
         type: boolean
         default: true
       use_reflex:
-        description: "Reflex CPUFreq Governor (Opsional Preset Gaming, default tetap sugov_ext)"
+        description: "Reflex v0.4.0 CPUFreq Governor (Opsional Preset Gaming, default tetap sugov_ext)"
         required: true
         type: boolean
         default: true
@@ -38,7 +38,7 @@ on:
         type: boolean
         default: false
       disable_tcp_bic:
-        description: "Matikan TCP BIC agar ColorOS tetap di BBRv3"
+        description: "Matikan TCP BIC agar tetap di BBRv3"
         required: true
         type: boolean
         default: true
@@ -63,7 +63,7 @@ on:
         type: boolean
         default: true
       use_bore:
-        description: "BORE v7.0.0 CPU Scheduler (KMI-safe untuk MTK Chagall)"
+        description: "BORE v7.0.4 (stable) CPU Scheduler (KMI-safe untuk MTK Chagall)"
         required: true
         type: boolean
         default: true
@@ -76,7 +76,7 @@ on:
         description: "Auto-skip patch tambahan jika ada konflik (tidak menggagalkan build)"
         required: true
         type: boolean
-        default: true
+        default: false
       custom_version:
         description: "Identitas kernel stock Google GKI agar Strong Integrity + Duck Detector bersih"
         required: false
@@ -85,7 +85,7 @@ on:
 
 jobs:
   get-ksu-manager:
-    name: Fetch FinaSU Manager Metadata
+    name: Fetch FinaSU v2.1.0 Manager Metadata
     uses: ./.github/workflows/get-manager.yml
     with:
       kernelsu_variant: FinaSU
@@ -93,7 +93,7 @@ jobs:
       ksu_mode: "skip_susfs_mod"
 
   build-chagall-6-6-118:
-    name: "Chagall 6.6.118-android15-8 Final Daily (FinaSU + SUSFS 2.4.0)"
+    name: "Chagall 6.6.118-android15-8 Final Daily (FinaSU v2.1.0 + BORE 7.0.4 + ADIOS 4)"
     needs: get-ksu-manager
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/build.yml
