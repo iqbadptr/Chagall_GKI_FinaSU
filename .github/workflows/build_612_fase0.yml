@@ -192,7 +192,7 @@ jobs:
           grep -rl "\bpwm_apply_state(" mtk_dev_mod/drivers/ | xargs -r sed -i 's/\bpwm_apply_state(/pwm_apply_might_sleep(/g'
           sed -i 's/ret = dma_set_max_seg_size(/dma_set_max_seg_size(/g' "$PWD/mtk_dev_mod/drivers/misc/mediatek/mminfra/mm-fake-engine.c" 2>/dev/null || true
           ln -sf "$PWD/kernel_612/drivers/dma/virt-dma.h" "$PWD/mtk_dev_mod/drivers/dma/virt-dma.h" 2>/dev/null || true
-          touch "$PWD/mtk_dev_mod/drivers/spi/fp_spi.h"
+          mkdir -p "$PWD/mtk_dev_mod/drivers/spi" && touch "$PWD/mtk_dev_mod/drivers/spi/fp_spi.h"
           cp -rf "$PWD/mtk_dev_mod/include/dt-bindings/"* "$PWD/kernel_612/include/dt-bindings/" 2>/dev/null || true
           cp -rf "$PWD/mtk_dev_mod/include/soc/mediatek/"* "$PWD/kernel_612/include/soc/mediatek/" 2>/dev/null || true
           cp -rf "$PWD/mtk_dev_mod/include/linux/soc/mediatek/"* "$PWD/kernel_612/include/linux/soc/mediatek/" 2>/dev/null || true
