@@ -184,6 +184,7 @@ jobs:
       - name: Fase-4 Bulk Sweep (make -k across MT6899 core subsystems)
         run: |
           export PATH="$HOME/toolchain/bin:$PATH"
+          export KBUILD_MODPOST_WARN=1
           # Global Linux 6.12 header migration: asm/unaligned.h -> linux/unaligned.h
           grep -rl "<asm/unaligned.h>" mtk_dev_mod/ | xargs -r sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|g'
           cp -rf "$PWD/mtk_dev_mod/include/dt-bindings/"* "$PWD/kernel_612/include/dt-bindings/" 2>/dev/null || true
@@ -316,12 +317,12 @@ jobs:
             echo "--- Mass-Sweep: $sub ---"
             make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
               M="$PWD/mtk_dev_mod/$sub" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
-              KBUILD_MODPOST_WARN=1 \
               CONFIG_DEVICE_MODULES_MFD_MT6375=m CONFIG_MFD_MT6397=m CONFIG_DEVICE_MODULES_MFD_MT6685_AUDCLK=m \
               CONFIG_DEVICE_MODULES_MEDIATEK_MT6375_ADC=m CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC=m \
               CONFIG_DEVICE_MODULES_LEDS_MTK=m CONFIG_DEVICE_MODULES_LEDS_MTK_DISP=m \
               CONFIG_DEVICE_MODULES_MMC_MTK_PRO=m CONFIG_RPMB=m \
-              CONFIG_MTK_EMI=m CONFIG_MTK_SLBC=m CONFIG_MTK_MMINFRA=m \
+              CONFIG_MTK_EMI=m CONFIG_MTK_SLBC=m CONFIG_MTK_MMINFRA=m CONFIG_DEVICE_MODULES_MTK_SMI=m \
+              CONFIG_DEVICE_MODULES_SPI_MT65XX=m CONFIG_MTK_DEVAPC=m CONFIG_MTK_AEE_FEATURE=m \
               CONFIG_TCPC_CLASS=m CONFIG_TCPC_MT6375=m \
               CONFIG_CHARGER_MT6375=m CONFIG_MTK_CHARGER=m \
               ccflags-y="$DRM_INC" -j"$(nproc)" modules 2>&1 | tee -a sweep_vboot.log || true
