@@ -291,13 +291,13 @@ jobs:
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/misc/mediatek/mmp" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
             CONFIG_MMPROFILE=m ccflags-y="$DRM_INC" -j"$(nproc)" modules 2>&1 | tee sweep_mmp.log || true
+          touch "$PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox/Module.symvers" "$PWD/mtk_dev_mod/drivers/misc/mediatek/mmp/Module.symvers" "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/Module.symvers"
           echo "--- Building mml (mtk-mml) ---"
           sed -i 's/of_property_for_each_u32(node, "dbg-reg-offsets", prop, p, value)/of_property_for_each_u32(node, "dbg-reg-offsets", value)/g' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/mtk-mml-sys.c"
           sed -i 's/mml_fatal("mml", /pr_err("mml: " /g' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/mtk-mml-core.c" "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/mtk-mml-driver.c"
           sed -i '1i #define mml_pq_util_aee(...) do {} while (0)' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/mtk-mml-pq-core.h"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
-            KBUILD_MODPOST_WARN=1 \
             KBUILD_EXTRA_SYMBOLS="$PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox/Module.symvers $PWD/mtk_dev_mod/drivers/misc/mediatek/mmp/Module.symvers" \
             CONFIG_MTK_MML=m ccflags-y="$DRM_INC -I$PWD/mtk_dev_mod/drivers/media/platform/mtk-vcodec" -j"$(nproc)" modules 2>&1 | tee sweep_mml.log || true
           echo "--- Building mediatek-drm ---"
@@ -305,26 +305,19 @@ jobs:
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2" \
             DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
-            KBUILD_MODPOST_WARN=1 \
             KBUILD_EXTRA_SYMBOLS="$PWD/mtk_dev_mod/drivers/mailbox/Module.symvers $PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox/Module.symvers $PWD/mtk_dev_mod/drivers/misc/mediatek/mmp/Module.symvers $PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/Module.symvers" \
             CONFIG_DEVICE_MODULES_DRM_MEDIATEK_V2=m \
             CONFIG_DRM_MEDIATEK_V2=m \
             ccflags-y="$DRM_INC" \
             -j"$(nproc)" modules 2>&1 | tee sweep_drm.log || true
 
-          echo "=== [6] Fase-6: Mass Sweep 18 Major vendor_boot Directories ==="
+          echo "=== [6] Fase-6: Mass Sweep 18 Major vendor_boot Directories (using real mgk_64_k66_defconfig) ==="
+          grep -E '^CONFIG_[A-Z0-9_]+=(m|y)$' "$PWD/mtk_dev_mod/arch/arm64/configs/mgk_64_k66_defconfig" > /tmp/mtk_cfgs.mk
           for sub in drivers/mfd drivers/iio/adc drivers/leds drivers/mmc/host drivers/char/rpmb drivers/memory/mediatek drivers/interconnect/mediatek drivers/misc/mediatek/slbc drivers/misc/mediatek/mminfra drivers/misc/mediatek/typec/tcpc drivers/misc/mediatek/typec/mux drivers/misc/mediatek/sda drivers/misc/mediatek/power_throttling drivers/misc/mediatek/aee drivers/misc/mediatek/emi drivers/spi drivers/power/supply drivers/power/mca; do
             echo "--- Mass-Sweep: $sub ---"
             make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
               M="$PWD/mtk_dev_mod/$sub" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
-              CONFIG_DEVICE_MODULES_MFD_MT6375=m CONFIG_MFD_MT6397=m CONFIG_DEVICE_MODULES_MFD_MT6685_AUDCLK=m \
-              CONFIG_DEVICE_MODULES_MEDIATEK_MT6375_ADC=m CONFIG_DEVICE_MODULES_MEDIATEK_MT6577_AUXADC=m \
-              CONFIG_DEVICE_MODULES_LEDS_MTK=m CONFIG_DEVICE_MODULES_LEDS_MTK_DISP=m \
-              CONFIG_DEVICE_MODULES_MMC_MTK_PRO=m CONFIG_RPMB=m \
-              CONFIG_MTK_EMI=m CONFIG_MTK_SLBC=m CONFIG_MTK_MMINFRA=m CONFIG_DEVICE_MODULES_MTK_SMI=m \
-              CONFIG_DEVICE_MODULES_SPI_MT65XX=m CONFIG_MTK_DEVAPC=m CONFIG_MTK_AEE_FEATURE=m \
-              CONFIG_TCPC_CLASS=m CONFIG_TCPC_MT6375=m \
-              CONFIG_CHARGER_MT6375=m CONFIG_MTK_CHARGER=m \
+              $(grep -E '^CONFIG_[A-Z0-9_]+=m$' "$PWD/mtk_dev_mod/arch/arm64/configs/mgk_64_k66_defconfig" | tr '\n' ' ') \
               ccflags-y="$DRM_INC" -j"$(nproc)" modules 2>&1 | tee -a sweep_vboot.log || true
           done
 
