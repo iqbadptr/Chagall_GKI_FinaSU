@@ -172,19 +172,52 @@ jobs:
             -j"$(nproc)" modules || echo "MT6899_UFS_PHY_NEEDS_612_ADAPTATION"
           find mtk_dev_mod/drivers/phy/mediatek -name "*.ko" -exec ls -lh {} \;
 
-      - name: Fase-3d Test Compile MT6899 UFS Host (ufs-mediatek-mod)
+      - name: Fase-4 Bulk Sweep (make -k across MT6899 core subsystems)
         run: |
           export PATH="$HOME/toolchain/bin:$PATH"
-          sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|g' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek-mimic.c"
+          # Global Linux 6.12 header migration: asm/unaligned.h -> linux/unaligned.h
+          grep -rl "<asm/unaligned.h>" mtk_dev_mod/ | xargs -r sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|g'
+          cp -rf "$PWD/mtk_dev_mod/include/dt-bindings/"* "$PWD/kernel_612/include/dt-bindings/" 2>/dev/null || true
+
+          BASE_INC="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/ufs -I$PWD/kernel_612/drivers/ufs/core -I$PWD/kernel_612/drivers/ufs/host"
+
+          echo "=== [1] UFS Host ==="
           sed -i '1i #include <linux/of.h>' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek.h"
-          make -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
-            M="$PWD/mtk_dev_mod/drivers/ufs" \
-            DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" \
-            MTK_PLATFORM=mt6899 \
+          make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/mtk_dev_mod/drivers/ufs" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
             CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=m \
-            ccflags-y="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/ufs -I$PWD/kernel_612/drivers/ufs/core -I$PWD/kernel_612/drivers/ufs/host -DCONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK_MODULE=1" \
-            -j"$(nproc)" modules || echo "MT6899_UFS_HOST_NEEDS_612_ADAPTATION"
-          find mtk_dev_mod/drivers/ufs -name "*.ko" -exec ls -lh {} \;
+            ccflags-y="$BASE_INC -DCONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK_MODULE=1" \
+            -j"$(nproc)" modules 2>&1 | tee sweep_ufs.log || true
+
+          echo "=== [2] Watchdog + Clocksource + Mailbox + NVMEM ==="
+          for sub in drivers/watchdog drivers/clocksource drivers/mailbox drivers/nvmem; do
+            echo "--- Building $sub ---"
+            make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+              M="$PWD/mtk_dev_mod/$sub" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
+              CONFIG_DEVICE_MODULES_MEDIATEK_WATCHDOG=m \
+              CONFIG_DEVICE_MODULES_TIMER_MEDIATEK=m \
+              CONFIG_DEVICE_MODULES_MTK_CMDQ_MBOX=m \
+              CONFIG_DEVICE_MODULES_NVMEM_MTK_EFUSE=m \
+              ccflags-y="$BASE_INC" -j"$(nproc)" modules 2>&1 | tee -a sweep_core.log || true
+          done
+
+          echo "=== [3] IOMMU + SOC + Regulator ==="
+          for sub in drivers/iommu drivers/soc/mediatek drivers/regulator; do
+            echo "--- Building $sub ---"
+            make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+              M="$PWD/mtk_dev_mod/$sub" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
+              CONFIG_DEVICE_MODULES_MTK_IOMMU=m \
+              CONFIG_DEVICE_MODULES_MTK_SCPSYS=m \
+              CONFIG_DEVICE_MODULES_MTK_SCPSYS_PM_DOMAINS=m \
+              CONFIG_DEVICE_MODULES_MTK_DVFSRC=m \
+              CONFIG_DEVICE_MODULES_REGULATOR_MTK_DVFSRC=m \
+              ccflags-y="$BASE_INC" -j"$(nproc)" modules 2>&1 | tee -a sweep_soc.log || true
+          done
+
+          echo "=== SUMMARY: ALL BUILT .KO ==="
+          find port_612 mitee_drv mtk_dev_mod -name "*.ko" -exec ls -lh {} \;
+          echo "=== SUMMARY: UNIQUE ERRORS ==="
+          grep -hE "error:|fatal error:" sweep_*.log | sort -u | head -n 60 || true
 
       - name: Upload Fase-0 + Batch-1 Artifacts
         uses: actions/upload-artifact@v4
