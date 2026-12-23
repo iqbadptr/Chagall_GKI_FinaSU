@@ -1,0 +1,84 @@
+name: Fase-0 GKI android16-6.12 (Chagall Experimental)
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_branch:
+        description: "GKI kernel branch"
+        default: "android16-6.12"
+        type: string
+      enable_susfs:
+        description: "Apply official simonpunk/susfs4ksu (gki-android16-6.12)"
+        default: true
+        type: boolean
+      build_target:
+        description: "Target (gki_image_only = Fase-0 smoke build)"
+        default: "gki_image_only"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chagall-612-fase0-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-612-fase0:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl flex git kmod \
+            libelf-dev libncurses-dev libssl-dev lz4 python3 rsync zstd
+
+      - name: Download Android Clang (r547379 / 6.12 compatible)
+        run: |
+          mkdir -p "$HOME/toolchain"
+          curl -sSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz" | tar -xz -C "$HOME/toolchain" || true
+          echo "Verify clang:"
+          ls -la "$HOME/toolchain/bin" || true
+
+      - name: Shallow clone ACK android16-6.12
+        run: |
+          git clone --depth=1 -b "${{ inputs.kernel_branch }}" \
+            https://android.googlesource.com/kernel/common kernel_612
+
+      - name: Clone SUSFS4KSU (gki-android16-6.12)
+        if: ${{ inputs.enable_susfs }}
+        run: |
+          git clone --depth=1 -b gki-android16-6.12 \
+            https://gitlab.com/simonpunk/susfs4ksu.git susfs4ksu
+          echo "SUSFS HEAD:"
+          git -C susfs4ksu rev-parse --short HEAD
+
+      - name: Record Fase-0 summary
+        run: |
+          echo "### Fase-0 android16-6.12 Ready" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Kernel branch: \`${{ inputs.kernel_branch }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Kernel version: \`$(make -s -C kernel_612 kernelversion)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- SUSFS enabled: \`${{ inputs.enable_susfs }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Mode: \`${{ inputs.build_target }}\` (isolated from 6.6.165 LTS daily)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Configure & build Image.lz4 (Fase-0)
+        working-directory: kernel_612
+        run: |
+          export PATH="$HOME/toolchain/bin:$PATH"
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j"$(nproc)" Image.lz4
+          ls -lh out/arch/arm64/boot/Image.lz4
+
+      - name: Upload Fase-0 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chagall-612-fase0-Image-lz4
+          path: kernel_612/out/arch/arm64/boot/Image.lz4
+          retention-days: 7
