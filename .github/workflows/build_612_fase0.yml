@@ -145,15 +145,17 @@ jobs:
             -j"$(nproc)" modules || echo "MT6899_PINCTRL_NEEDS_612_ADAPTATION"
           find mtk_dev_mod/drivers/pinctrl/mediatek -name "*.ko" -exec ls -lh {} \;
 
-      - name: Fase-3b Test Compile MT6899 clk (clk-common + clk-mt6899)
+      - name: Fase-3b Test Compile MT6899 clk (clk-common + clk-mt6899 + clk-fmeter-mt6899)
         run: |
           export PATH="$HOME/toolchain/bin:$PATH"
           cp -rf "$PWD/mtk_dev_mod/include/dt-bindings/clock/"* "$PWD/kernel_612/include/dt-bindings/clock/" 2>/dev/null || true
+          echo "obj-m += clk-mt6899.o clk-fmeter-mt6899.o" >> "$PWD/mtk_dev_mod/drivers/clk/mediatek/Makefile"
           make -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/clk/mediatek" \
-            CONFIG_COMMON_CLK_MEDIATEK=m \
-            CONFIG_COMMON_CLK_MT6899=m \
-            ccflags-y="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/clk/mediatek -DCONFIG_COMMON_CLK_MEDIATEK_MODULE=1 -DCONFIG_COMMON_CLK_MT6899_MODULE=1" \
+            DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" \
+            MTK_PLATFORM=mt6899 \
+            CONFIG_DEVICE_MODULES_COMMON_CLK_MEDIATEK=m \
+            ccflags-y="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/clk/mediatek -DCONFIG_DEVICE_MODULES_COMMON_CLK_MEDIATEK_MODULE=1" \
             -j"$(nproc)" modules || echo "MT6899_CLK_NEEDS_612_ADAPTATION"
           find mtk_dev_mod/drivers/clk/mediatek -name "*.ko" -exec ls -lh {} \;
 
