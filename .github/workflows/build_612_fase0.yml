@@ -237,9 +237,9 @@ jobs:
           sed -i '/\.cb_mutex/d' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
           sed -i 's/static int xiaomi_touch_remove/static void xiaomi_touch_remove/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
           sed -i '4120,4135s/return 0;/return;/' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
-          sed -i '/touch_dfs_test/d' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
+          sed -i 's/int (\*set_cur_value)/int (*touch_dfs_test)(int);\n\tint (*set_cur_value)/' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_common.h
           # Port NT38771 to Linux 6.12
-          sed -i '1i extern void dsi_panel_gesture_enable(bool enable);' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
+          sed -i '1i extern void dsi_panel_gesture_enable(int enable);' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
           sed -i 's/strlcpy(/strscpy(/g' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
           sed -i 's/->master/->controller/g; s/SPI_MASTER_HALF_DUPLEX/SPI_CONTROLLER_HALF_DUPLEX/g' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
           # Port mi_thermal_interface.c to Linux 6.12
@@ -260,7 +260,7 @@ jobs:
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/xiaomi_dash/drivers/thermal/xiaomi" \
             CONFIG_MI_THERMAL_INTERFACE=m \
-            ccflags-y="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -DCONFIG_DRM_MEDIATEK_V2=1 -Wno-error" \
+            ccflags-y="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -DCONFIG_MI_THERMAL_INTERFACE_MODULE=1 -DCONFIG_DRM_MEDIATEK_V2_MODULE=1 -DCONFIG_MI_DISP_MODULE=1 -Wno-error" \
             -j"$(nproc)" modules 2>&1 | tee -a sweep_touch.log || true
 
           echo "=== SUMMARY: ALL BUILT .KO ==="
