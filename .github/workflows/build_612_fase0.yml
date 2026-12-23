@@ -155,7 +155,7 @@ jobs:
             DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" \
             MTK_PLATFORM=mt6899 \
             CONFIG_DEVICE_MODULES_COMMON_CLK_MEDIATEK=m \
-            ccflags-y="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/clk/mediatek -DCONFIG_DEVICE_MODULES_COMMON_CLK_MEDIATEK_MODULE=1" \
+            ccflags-y="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/clk/mediatek -DCONFIG_DEVICE_MODULES_COMMON_CLK_MEDIATEK_MODULE=1" \
             -j"$(nproc)" modules || echo "MT6899_CLK_NEEDS_612_ADAPTATION"
           find mtk_dev_mod/drivers/clk/mediatek -name "*.ko" -exec ls -lh {} \;
 
