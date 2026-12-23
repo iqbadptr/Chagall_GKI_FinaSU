@@ -230,6 +230,7 @@ jobs:
 
           echo "=== [4] Xiaomi Touch (xiaomi_touch_chagall + nt38771_touch_chagall) + Thermal ==="
           git clone --depth=1 https://github.com/Content-Creation-Club/android_kernel_device_modules_xiaomi_dash.git xiaomi_dash
+          grep -rl "<asm/unaligned.h>" xiaomi_dash/ | xargs -r sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|g'
           sed -i 's/xiaomi_touch_dash/xiaomi_touch_chagall/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/Makefile
           sed -i 's/nt38771_touch_dash/nt38771_touch_chagall/g' xiaomi_dash/drivers/input/touchscreen/NT38771/Makefile
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
@@ -241,6 +242,11 @@ jobs:
             M="$PWD/xiaomi_dash/drivers/input/touchscreen/NT38771" \
             CONFIG_TOUCHSCREEN_NT38771=m \
             ccflags-y="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -Wno-error" \
+            -j"$(nproc)" modules 2>&1 | tee -a sweep_touch.log || true
+          make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/xiaomi_dash/drivers/thermal/xiaomi" \
+            CONFIG_MI_THERMAL_INTERFACE=m \
+            ccflags-y="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -Wno-error" \
             -j"$(nproc)" modules 2>&1 | tee -a sweep_touch.log || true
 
           echo "=== SUMMARY: ALL BUILT .KO ==="
