@@ -197,7 +197,7 @@ jobs:
           sed -i 's/INTERRUPT_MASK_RW_VER_10/INTERRUPT_MASK_ALL_VER_11/g' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek-mimic.c" "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek.c"
           sed -i 's/is_mcq_enabled(hba)/(hba)->mcq_enabled/g' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek.c"
           sed -i 's/struct ufs_dev_params/struct ufs_host_params/g; s/ufshcd_init_pwr_dev_param/ufshcd_init_host_params/g; s/ufshcd_get_pwr_dev_param/ufshcd_negotiate_pwr_params/g' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek.c"
-          sed -i 's/mt_irq_dump_status(/\/\/ mt_irq_dump_status(/g' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek.c"
+          sed -i 's/extern void mt_irq_dump_status(unsigned int irq);/static inline void mt_irq_dump_status(unsigned int irq) {}/g' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek.c"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/ufs" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
             CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=m \
@@ -284,9 +284,10 @@ jobs:
             M="$PWD/mtk_dev_mod/drivers/misc/mediatek/mmp" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
             CONFIG_MMPROFILE=m ccflags-y="$DRM_INC" -j"$(nproc)" modules 2>&1 | tee sweep_mmp.log || true
           echo "--- Building mml (mtk-mml) ---"
+          sed -i 's/of_property_for_each_u32(node, "dbg-reg-offsets", prop, p, value)/of_property_for_each_u32(node, "dbg-reg-offsets", value)/g' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/mtk-mml-sys.c"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
-            CONFIG_MTK_MML=m ccflags-y="$DRM_INC" -j"$(nproc)" modules 2>&1 | tee sweep_mml.log || true
+            CONFIG_MTK_MML=m ccflags-y="$DRM_INC -I$PWD/mtk_dev_mod/drivers/media/platform/mtk-vcodec -Dmml_pq_util_aee(...)=do{}while(0)" -j"$(nproc)" modules 2>&1 | tee sweep_mml.log || true
           echo "--- Building mediatek-drm ---"
           echo "obj-m += mediatek-drm.o" >> "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/Makefile"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
