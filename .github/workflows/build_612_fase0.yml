@@ -316,13 +316,14 @@ jobs:
             -j"$(nproc)" modules 2>&1 | tee sweep_drm.log || true
 
           echo "=== [6] Fase-6: Mass Sweep 18 Major vendor_boot Directories (using real mgk_64_k66_defconfig) ==="
-          grep -E '^CONFIG_[A-Z0-9_]+=(m|y)$' "$PWD/mtk_dev_mod/arch/arm64/configs/mgk_64_k66_defconfig" > /tmp/mtk_cfgs.mk
+          MTK_Y_DEFS=$(grep -E '^CONFIG_(MTK_|USB_POWER_DELIVERY|TCPC_|PD_|CHARGER_|DEVICE_MODULES_)[A-Z0-9_]+=y$' "$PWD/mtk_dev_mod/arch/arm64/configs/mgk_64_k66_defconfig" | sed 's/=y/=1/; s/^/-D/' | tr '\n' ' ')
+          MTK_M_CFGS=$(grep -E '^CONFIG_[A-Z0-9_]+=m$' "$PWD/mtk_dev_mod/arch/arm64/configs/mgk_64_k66_defconfig" | tr '\n' ' ')
           for sub in drivers/mfd drivers/iio/adc drivers/leds drivers/mmc/host drivers/char/rpmb drivers/memory/mediatek drivers/interconnect/mediatek drivers/misc/mediatek/slbc drivers/misc/mediatek/mminfra drivers/misc/mediatek/typec/tcpc drivers/misc/mediatek/typec/mux drivers/misc/mediatek/sda drivers/misc/mediatek/power_throttling drivers/misc/mediatek/aee drivers/misc/mediatek/emi drivers/spi drivers/power/supply drivers/power/mca; do
             echo "--- Mass-Sweep: $sub ---"
             make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
               M="$PWD/mtk_dev_mod/$sub" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
-              $(grep -E '^CONFIG_[A-Z0-9_]+=m$' "$PWD/mtk_dev_mod/arch/arm64/configs/mgk_64_k66_defconfig" | tr '\n' ' ') \
-              ccflags-y="$DRM_INC" -j"$(nproc)" modules 2>&1 | tee -a sweep_vboot.log || true
+              $MTK_M_CFGS \
+              ccflags-y="$DRM_INC $MTK_Y_DEFS" -j"$(nproc)" modules 2>&1 | tee -a sweep_vboot.log || true
           done
 
           echo "=== SUMMARY: ALL BUILT .KO ==="
