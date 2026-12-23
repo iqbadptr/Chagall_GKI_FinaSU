@@ -280,6 +280,10 @@ jobs:
           sed -i 's/ret = dma_set_max_seg_size(/dma_set_max_seg_size(/g' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_drv.c" "$PWD/mtk_dev_mod/drivers/iommu/mtk_iommu.c"
           sed -i 's/struct iommu_fault_event/struct iopf_fault/g' "$PWD/mtk_dev_mod/drivers/iommu/arm/arm-smmu-v3/mtk-smmu-v3.h"
           DRM_INC="-include linux/vmalloc.h -include linux/of_platform.h -I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mtk-interconnect -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mmp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/spi_slave_drv -I$PWD/mtk_dev_mod/drivers/misc/mediatek/slbc -I$PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mminfra -I$PWD/mtk_dev_mod/drivers/clk/mediatek -I$PWD/mtk_dev_mod/drivers/misc/mediatek/clkbuf/src -I$PWD/mtk_dev_mod/drivers/misc/mediatek/scp/include -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml -I$PWD/mtk_dev_mod/drivers/misc/mediatek/iommu -I$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/aed -I$PWD/mtk_dev_mod/drivers/dma-buf/heaps -I$PWD/mtk_dev_mod/drivers/iommu/arm/arm-smmu-v3 -I$PWD/kernel_612/drivers/gpu/drm -I$PWD/mtk_dev_mod/drivers/iommu -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/dpc -I$PWD/mtk_dev_mod/drivers/soc/mediatek -I$PWD/mtk_dev_mod/drivers/misc/mediatek/tinysys_scmi -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mmdvfs -I$PWD/mtk_dev_mod/drivers/spi -DCONFIG_DEVICE_MODULES_DRM_MEDIATEK=1 -DCONFIG_DEVICE_MODULES_DRM_MEDIATEK_V2_MODULE=1 -DCONFIG_DEVICE_MODULES_MTK_SMI=1 -DCONFIG_MTK_CMDQ_MBOX_EXT=1 -DCONFIG_MMPROFILE=1 -DDRM_UNLOCKED=0 -Wno-error -Wno-error=return-type -Wno-error=incompatible-function-pointer-types"
+          echo "--- Building cmdq-ext (drivers/misc/mediatek/cmdq/mailbox) ---"
+          make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
+            CONFIG_MTK_CMDQ_MBOX_EXT=m ccflags-y="$DRM_INC" -j"$(nproc)" modules 2>&1 | tee sweep_cmdq.log || true
           echo "--- Building mmp (mmprofile) ---"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/misc/mediatek/mmp" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
@@ -290,13 +294,14 @@ jobs:
           sed -i '1i #define mml_pq_util_aee(...) do {} while (0)' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/mtk-mml-pq-core.h"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
+            KBUILD_EXTRA_SYMBOLS="$PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox/Module.symvers $PWD/mtk_dev_mod/drivers/misc/mediatek/mmp/Module.symvers" \
             CONFIG_MTK_MML=m ccflags-y="$DRM_INC -I$PWD/mtk_dev_mod/drivers/media/platform/mtk-vcodec" -j"$(nproc)" modules 2>&1 | tee sweep_mml.log || true
           echo "--- Building mediatek-drm ---"
           echo "obj-m += mediatek-drm.o" >> "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/Makefile"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2" \
             DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
-            KBUILD_EXTRA_SYMBOLS="$PWD/mtk_dev_mod/drivers/mailbox/Module.symvers $PWD/mtk_dev_mod/drivers/misc/mediatek/mmp/Module.symvers $PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/Module.symvers" \
+            KBUILD_EXTRA_SYMBOLS="$PWD/mtk_dev_mod/drivers/mailbox/Module.symvers $PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox/Module.symvers $PWD/mtk_dev_mod/drivers/misc/mediatek/mmp/Module.symvers $PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/Module.symvers" \
             CONFIG_DEVICE_MODULES_DRM_MEDIATEK_V2=m \
             CONFIG_DRM_MEDIATEK_V2=m \
             ccflags-y="$DRM_INC" \
