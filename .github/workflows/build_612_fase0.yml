@@ -119,10 +119,24 @@ jobs:
           git clone --depth=1 https://github.com/Mashopy/vendor_xiaomi_opensource_mitee_drv.git mitee_drv
           make -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mitee_drv" CONFIG_MITEE_SUPPORT=m \
-            ccflags-y="-I$PWD/mitee_drv/include -I$PWD/mitee_drv/include/tee" \
+            ccflags-y="-I$PWD/mitee_drv/include -I$PWD/mitee_drv/include/tee -DDEBUG_CALL=0 -DCONFIG_OPTEE_SHM_NUM_PRIV_PAGES=1" \
             -j"$(nproc)" modules || echo "MITEE_BUILD_NEEDS_612_ADAPTATION"
           find port_612 mitee_drv -name "*.ko" -exec ls -lh {} \;
           find port_612 mitee_drv -name "*.ko" -exec modinfo {} \; | grep -E "filename:|vermagic:|depends:"
+
+      - name: Fase-3 Test Compile MT6899 pinctrl (MTK_kernel_device_modules)
+        run: |
+          export PATH="$HOME/toolchain/bin:$PATH"
+          git clone --depth=1 -b bsp-chagall-w-oss https://github.com/MiCode/MTK_kernel_device_modules.git mtk_dev_mod
+          make -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/mtk_dev_mod/drivers/pinctrl/mediatek" \
+            CONFIG_DEVICE_MODULES_EINT_MTK=m \
+            CONFIG_DEVICE_MODULES_PINCTRL_MTK_V2=m \
+            CONFIG_DEVICE_MODULES_PINCTRL_MTK_PARIS=m \
+            CONFIG_DEVICE_MODULES_PINCTRL_MT6899=m \
+            ccflags-y="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/pinctrl/mediatek" \
+            -j"$(nproc)" modules || echo "MT6899_PINCTRL_NEEDS_612_ADAPTATION"
+          find mtk_dev_mod/drivers/pinctrl/mediatek -name "*.ko" -exec ls -lh {} \;
 
       - name: Upload Fase-0 + Batch-1 Artifacts
         uses: actions/upload-artifact@v4
