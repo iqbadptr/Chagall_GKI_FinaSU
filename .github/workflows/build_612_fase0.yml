@@ -128,9 +128,10 @@ jobs:
         run: |
           export PATH="$HOME/toolchain/bin:$PATH"
           git clone --depth=1 -b bsp-chagall-w-oss https://github.com/MiCode/MTK_kernel_device_modules.git mtk_dev_mod
-          ln -sf "$PWD/kernel_612/drivers/pinctrl/core.h" "$PWD/mtk_dev_mod/drivers/pinctrl/core.h"
+          ln -sf "$PWD/kernel_612/drivers/pinctrl/"*.h "$PWD/mtk_dev_mod/drivers/pinctrl/"
           mkdir -p "$PWD/mtk_dev_mod/drivers/gpio"
-          ln -sf "$PWD/kernel_612/drivers/gpio/gpiolib.h" "$PWD/mtk_dev_mod/drivers/gpio/gpiolib.h"
+          ln -sf "$PWD/kernel_612/drivers/gpio/"*.h "$PWD/mtk_dev_mod/drivers/gpio/"
+          cp -f "$PWD/mtk_dev_mod/include/dt-bindings/pinctrl/mt65xx.h" "$PWD/kernel_612/include/dt-bindings/pinctrl/mt65xx.h"
           make -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/pinctrl/mediatek" \
             CONFIG_DEVICE_MODULES_EINT_MTK=m \
