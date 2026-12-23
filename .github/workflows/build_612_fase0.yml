@@ -149,6 +149,7 @@ jobs:
         run: |
           export PATH="$HOME/toolchain/bin:$PATH"
           cp -rf "$PWD/mtk_dev_mod/include/dt-bindings/clock/"* "$PWD/kernel_612/include/dt-bindings/clock/" 2>/dev/null || true
+          sed -i '1i #include <linux/platform_device.h>' "$PWD/mtk_dev_mod/drivers/clk/mediatek/clk-disable-unused.c"
           echo "obj-m += clk-mt6899.o clk-fmeter-mt6899.o" >> "$PWD/mtk_dev_mod/drivers/clk/mediatek/Makefile"
           make -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/clk/mediatek" \
@@ -158,6 +159,18 @@ jobs:
             ccflags-y="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/clk/mediatek -DCONFIG_DEVICE_MODULES_COMMON_CLK_MEDIATEK_MODULE=1" \
             -j"$(nproc)" modules || echo "MT6899_CLK_NEEDS_612_ADAPTATION"
           find mtk_dev_mod/drivers/clk/mediatek -name "*.ko" -exec ls -lh {} \;
+
+      - name: Fase-3c Test Compile MT6899 UFS PHY (phy-mtk-ufs)
+        run: |
+          export PATH="$HOME/toolchain/bin:$PATH"
+          make -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/mtk_dev_mod/drivers/phy/mediatek" \
+            DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" \
+            MTK_PLATFORM=mt6899 \
+            CONFIG_DEVICE_MODULES_PHY_MTK_UFS=m \
+            ccflags-y="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -DCONFIG_DEVICE_MODULES_PHY_MTK_UFS_MODULE=1" \
+            -j"$(nproc)" modules || echo "MT6899_UFS_PHY_NEEDS_612_ADAPTATION"
+          find mtk_dev_mod/drivers/phy/mediatek -name "*.ko" -exec ls -lh {} \;
 
       - name: Upload Fase-0 + Batch-1 Artifacts
         uses: actions/upload-artifact@v4
