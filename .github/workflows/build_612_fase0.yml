@@ -132,6 +132,8 @@ jobs:
           mkdir -p "$PWD/mtk_dev_mod/drivers/gpio"
           ln -sf "$PWD/kernel_612/drivers/gpio/"*.h "$PWD/mtk_dev_mod/drivers/gpio/"
           cp -f "$PWD/mtk_dev_mod/include/dt-bindings/pinctrl/mt65xx.h" "$PWD/kernel_612/include/dt-bindings/pinctrl/mt65xx.h"
+          sed -i 's/pinctrl_gpio_direction_input(chip->base + gpio)/pinctrl_gpio_direction_input(chip, gpio)/g' "$PWD/mtk_dev_mod/drivers/pinctrl/mediatek/pinctrl-paris.c"
+          sed -i 's/pinctrl_gpio_direction_output(chip->base + gpio)/pinctrl_gpio_direction_output(chip, gpio)/g' "$PWD/mtk_dev_mod/drivers/pinctrl/mediatek/pinctrl-paris.c"
           make -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/pinctrl/mediatek" \
             CONFIG_DEVICE_MODULES_EINT_MTK=m \
