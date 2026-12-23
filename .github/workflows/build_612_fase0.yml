@@ -190,14 +190,14 @@ jobs:
           cp -rf "$PWD/mtk_dev_mod/include/linux/soc/mediatek/"* "$PWD/kernel_612/include/linux/soc/mediatek/" 2>/dev/null || true
           cp -rf "$PWD/mtk_dev_mod/include/linux/mailbox/"* "$PWD/kernel_612/include/linux/mailbox/" 2>/dev/null || true
 
-          BASE_INC="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/include/uapi -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/clk/mediatek -I$PWD/mtk_dev_mod/drivers/ufs -I$PWD/kernel_612/drivers/ufs/core -I$PWD/kernel_612/drivers/ufs/host -DCONFIG_MTK_CMDQ_MBOX_EXT=1 -DCONFIG_DEVICE_MODULES_MTK_SMI=1 -Wno-error=unused-value -Wno-error=unused-variable -Wno-error=return-type -Wno-error=incompatible-function-pointer-types"
+          BASE_INC="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/include/uapi -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/clk/mediatek -I$PWD/mtk_dev_mod/drivers/ufs -I$PWD/kernel_612/drivers/ufs/core -I$PWD/kernel_612/drivers/ufs/host -DCONFIG_MTK_CMDQ_MBOX_EXT=1 -DCONFIG_DEVICE_MODULES_MTK_SMI=1 -DIOMMU_BRING_UP=0 -Wno-error=unused-value -Wno-error=unused-variable -Wno-error=return-type -Wno-error=incompatible-function-pointer-types"
 
           echo "=== [1] UFS Host ==="
           sed -i '1i #include <linux/of.h>' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek.h"
           sed -i 's/INTERRUPT_MASK_RW_VER_10/INTERRUPT_MASK_ALL_VER_11/g' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek-mimic.c" "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek.c"
           sed -i 's/is_mcq_enabled(hba)/(hba)->mcq_enabled/g' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek.c"
           sed -i 's/struct ufs_dev_params/struct ufs_host_params/g; s/ufshcd_init_pwr_dev_param/ufshcd_init_host_params/g; s/ufshcd_get_pwr_dev_param/ufshcd_negotiate_pwr_params/g' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek.c"
-          sed -i 's/bool scale_up, enum ufs_notify_change_status/bool scale_up, unsigned long freq, enum ufs_notify_change_status/g' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek.c"
+          sed -i 's/mt_irq_dump_status(/\/\/ mt_irq_dump_status(/g' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek.c"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/ufs" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
             CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=m \
@@ -270,8 +270,7 @@ jobs:
             ccflags-y="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -DCONFIG_MI_THERMAL_INTERFACE_MODULE=1 -DCONFIG_DRM_MEDIATEK_V2_MODULE=1 -DCONFIG_MI_DISP_MODULE=1 -Wno-error" \
             -j"$(nproc)" modules 2>&1 | tee -a sweep_touch.log || true
 
-          echo "=== [5] Fase-5: Display (mediatek-drm from bsp-chagall-w-oss) Sweep ==="
-          cp -rf "$PWD/mtk_dev_mod/include/linux/mailbox/"* "$PWD/kernel_612/include/linux/mailbox/" 2>/dev/null || true
+          echo "=== [5] Fase-5: Display (mediatek-drm + mmp + mml from bsp-chagall-w-oss) Sweep ==="
           mkdir -p "$PWD/mtk_dev_mod/drivers/extcon"
           ln -sf "$PWD/kernel_612/drivers/extcon/extcon.h" "$PWD/mtk_dev_mod/drivers/extcon/extcon.h"
           # Linux 6.12 fixes for mediatek_v2: __assign_str 1-arg, t_condition_wq enabled, dma_set_max_seg_size returns void, iommu_fault_event -> iopf_fault
@@ -280,10 +279,20 @@ jobs:
           sed -i 's/ret = dma_set_max_seg_size(/dma_set_max_seg_size(/g' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_drv.c" "$PWD/mtk_dev_mod/drivers/iommu/mtk_iommu.c"
           sed -i 's/struct iommu_fault_event/struct iopf_fault/g' "$PWD/mtk_dev_mod/drivers/iommu/arm/arm-smmu-v3/mtk-smmu-v3.h"
           DRM_INC="-include linux/vmalloc.h -include linux/of_platform.h -I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mtk-interconnect -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mmp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/spi_slave_drv -I$PWD/mtk_dev_mod/drivers/misc/mediatek/slbc -I$PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mminfra -I$PWD/mtk_dev_mod/drivers/clk/mediatek -I$PWD/mtk_dev_mod/drivers/misc/mediatek/clkbuf/src -I$PWD/mtk_dev_mod/drivers/misc/mediatek/scp/include -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml -I$PWD/mtk_dev_mod/drivers/misc/mediatek/iommu -I$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/aed -I$PWD/mtk_dev_mod/drivers/dma-buf/heaps -I$PWD/mtk_dev_mod/drivers/iommu/arm/arm-smmu-v3 -I$PWD/kernel_612/drivers/gpu/drm -I$PWD/mtk_dev_mod/drivers/iommu -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/dpc -I$PWD/mtk_dev_mod/drivers/soc/mediatek -I$PWD/mtk_dev_mod/drivers/misc/mediatek/tinysys_scmi -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mmdvfs -I$PWD/mtk_dev_mod/drivers/spi -DCONFIG_DEVICE_MODULES_DRM_MEDIATEK=1 -DCONFIG_DEVICE_MODULES_DRM_MEDIATEK_V2_MODULE=1 -DCONFIG_DEVICE_MODULES_MTK_SMI=1 -DCONFIG_MTK_CMDQ_MBOX_EXT=1 -DCONFIG_MMPROFILE=1 -DDRM_UNLOCKED=0 -Wno-error -Wno-error=return-type -Wno-error=incompatible-function-pointer-types"
+          echo "--- Building mmp (mmprofile) ---"
+          make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/mtk_dev_mod/drivers/misc/mediatek/mmp" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
+            CONFIG_MMPROFILE=m ccflags-y="$DRM_INC" -j"$(nproc)" modules 2>&1 | tee sweep_mmp.log || true
+          echo "--- Building mml (mtk-mml) ---"
+          make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
+            CONFIG_MTK_MML=m ccflags-y="$DRM_INC" -j"$(nproc)" modules 2>&1 | tee sweep_mml.log || true
+          echo "--- Building mediatek-drm ---"
           echo "obj-m += mediatek-drm.o" >> "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/Makefile"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2" \
             DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
+            KBUILD_EXTRA_SYMBOLS="$PWD/mtk_dev_mod/drivers/mailbox/Module.symvers $PWD/mtk_dev_mod/drivers/misc/mediatek/mmp/Module.symvers $PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/Module.symvers" \
             CONFIG_DEVICE_MODULES_DRM_MEDIATEK_V2=m \
             CONFIG_DRM_MEDIATEK_V2=m \
             ccflags-y="$DRM_INC" \
