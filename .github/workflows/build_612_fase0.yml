@@ -202,6 +202,8 @@ jobs:
             -j"$(nproc)" modules 2>&1 | tee sweep_ufs.log || true
 
           echo "=== [2] Watchdog + Clocksource + Mailbox + NVMEM ==="
+          sed -i 's/static int cmdq_remove/static void cmdq_remove/g' "$PWD/mtk_dev_mod/drivers/mailbox/mtk-cmdq-mailbox.c"
+          sed -i '595,610s/return 0;/return;/' "$PWD/mtk_dev_mod/drivers/mailbox/mtk-cmdq-mailbox.c"
           for sub in drivers/watchdog drivers/clocksource drivers/mailbox drivers/nvmem; do
             echo "--- Building $sub ---"
             make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
@@ -269,7 +271,7 @@ jobs:
           cp -rf "$PWD/mtk_dev_mod/include/linux/mailbox/"* "$PWD/kernel_612/include/linux/mailbox/" 2>/dev/null || true
           mkdir -p "$PWD/mtk_dev_mod/drivers/extcon"
           ln -sf "$PWD/kernel_612/drivers/extcon/extcon.h" "$PWD/mtk_dev_mod/drivers/extcon/extcon.h"
-          DRM_INC="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mtk-interconnect -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mmp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/spi_slave_drv -I$PWD/kernel_612/drivers/gpu/drm -I$PWD/mtk_dev_mod/drivers/iommu -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/dpc -I$PWD/mtk_dev_mod/drivers/soc/mediatek -I$PWD/mtk_dev_mod/drivers/misc/mediatek/tinysys_scmi -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mmdvfs -I$PWD/mtk_dev_mod/drivers/spi -DCONFIG_DEVICE_MODULES_DRM_MEDIATEK_V2_MODULE=1 -Wno-error -Wno-error=return-type"
+          DRM_INC="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mtk-interconnect -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mmp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/spi_slave_drv -I$PWD/mtk_dev_mod/drivers/misc/mediatek/slbc -I$PWD/kernel_612/drivers/gpu/drm -I$PWD/mtk_dev_mod/drivers/iommu -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/dpc -I$PWD/mtk_dev_mod/drivers/soc/mediatek -I$PWD/mtk_dev_mod/drivers/misc/mediatek/tinysys_scmi -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mmdvfs -I$PWD/mtk_dev_mod/drivers/spi -DCONFIG_DEVICE_MODULES_DRM_MEDIATEK_V2_MODULE=1 -DCONFIG_MTK_CMDQ_MBOX_EXT=1 -Wno-error -Wno-error=return-type"
           echo "obj-m += mediatek-drm.o" >> "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/Makefile"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2" \
