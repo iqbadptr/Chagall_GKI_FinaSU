@@ -1,2 +1,4 @@
-
+obj-y += simtray/
+obj-y += hwid/
+obj-y += xm_power/
 obj-y += xiaomi_spi_tee/
