@@ -179,10 +179,11 @@ jobs:
           grep -rl "<asm/unaligned.h>" mtk_dev_mod/ | xargs -r sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|g'
           cp -rf "$PWD/mtk_dev_mod/include/dt-bindings/"* "$PWD/kernel_612/include/dt-bindings/" 2>/dev/null || true
 
-          BASE_INC="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/ufs -I$PWD/kernel_612/drivers/ufs/core -I$PWD/kernel_612/drivers/ufs/host"
+          BASE_INC="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/clk/mediatek -I$PWD/mtk_dev_mod/drivers/ufs -I$PWD/kernel_612/drivers/ufs/core -I$PWD/kernel_612/drivers/ufs/host"
 
           echo "=== [1] UFS Host ==="
           sed -i '1i #include <linux/of.h>' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek.h"
+          sed -i 's/INTERRUPT_MASK_RW_VER_10/INTERRUPT_MASK_ALL_VER_11/g' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek-mimic.c"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/ufs" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
             CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=m \
@@ -202,6 +203,8 @@ jobs:
           done
 
           echo "=== [3] IOMMU + SOC + Regulator ==="
+          sed -i '1i #include <linux/platform_device.h>' "$PWD/mtk_dev_mod/drivers/soc/mediatek/mtk-pm-domain-disable-unused.c"
+          sed -i '/opp_to_performance_state/d' "$PWD/mtk_dev_mod/drivers/soc/mediatek/mtk-scpsys-dummy.c"
           for sub in drivers/iommu drivers/soc/mediatek drivers/regulator; do
             echo "--- Building $sub ---"
             make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
