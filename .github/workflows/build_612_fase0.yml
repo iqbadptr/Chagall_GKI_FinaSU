@@ -192,9 +192,9 @@ jobs:
           grep -rl "\bpwm_apply_state(" mtk_dev_mod/drivers/ | xargs -r sed -i 's/\bpwm_apply_state(/pwm_apply_might_sleep(/g'
           grep -rl "__assign_str(" mtk_dev_mod/drivers/ | xargs -r sed -i -E 's/__assign_str\(([a-zA-Z0-9_]+),[[:space:]]*[^(),]+\)/__assign_str(\1)/g'
           grep -rl "spi_master\|->master\|devm_spi_register_master" mtk_dev_mod/drivers/spi/ | xargs -r sed -i 's/\bstruct spi_master\b/struct spi_controller/g; s/\bspi_master_/spi_controller_/g; s/->master\b/->controller/g; s/\bdevm_spi_register_master\b/devm_spi_register_controller/g'
-          sed -i '1i #define FP_USE_SPI 1\nstatic inline void mt_irq_dump_status(unsigned int irq) {}' "$PWD/mtk_dev_mod/drivers/spi/spi-mt65xx.c" 2>/dev/null || true
+          sed -i '1i #define FP_USE_SPI 1\n#define FP_USE_SPI_LENGTH 16\nstatic inline void mt_irq_dump_status(unsigned int irq) {}' "$PWD/mtk_dev_mod/drivers/spi/spi-mt65xx.c" 2>/dev/null || true
           sed -i '1328,1331s/spi->cs_gpiod/spi_get_csgpiod(spi, 0)/g' "$PWD/mtk_dev_mod/drivers/spi/spi-mt65xx.c" 2>/dev/null || true
-          sed -i 's/of_property_for_each_u32(\([^,]*\),\([^,]*\),[^,]*,[^,]*,\([^)]*\))/of_property_for_each_u32(\1,\2,\3)/g' "$PWD/mtk_dev_mod/drivers/soc/mediatek/mtk-mmdvfs.c" 2>/dev/null || true
+          perl -0777 -pi -e 's/of_property_for_each_u32\(\s*([^,]+),\s*([^,]+),\s*[^,]+,\s*[^,]+,\s*([^)]+)\)/of_property_for_each_u32($1, $2, $3)/gs' "$PWD/mtk_dev_mod/drivers/soc/mediatek/mtk-mmdvfs.c" 2>/dev/null || true
           sed -i '31s/__assign_str([^;]*);/__assign_str(name);/' "$PWD/mtk_dev_mod/drivers/usb/mtu3/mtu3_trace.h" 2>/dev/null || true
           ln -sf "$PWD/kernel_612/drivers/iommu/dma-iommu.h" "$PWD/mtk_dev_mod/drivers/iommu/dma-iommu.h" 2>/dev/null || true
           grep -rl "ret = dma_set_max_seg_size(" mtk_dev_mod/drivers/ | xargs -r sed -i 's/ret = dma_set_max_seg_size(/dma_set_max_seg_size(/g'
@@ -351,15 +351,17 @@ jobs:
           done
 
           echo "=== SUMMARY: ALL BUILT .KO ==="
+          mkdir -p "$PWD/all_ko_612"
+          find port_612 mitee_drv mtk_dev_mod xiaomi_dash -name "*.ko" -exec cp -f {} "$PWD/all_ko_612/" \;
           find port_612 mitee_drv mtk_dev_mod xiaomi_dash -name "*.ko" -exec ls -lh {} \;
-          echo "=== SUMMARY: DRM ERRORS (TOP 25) ==="
-          grep -hE "error:|fatal error:" sweep_drm.log | sort -u | head -n 25 || true
+          echo "=== TOTAL BUNDLED .KO IN all_ko_612 ==="
+          ls -1 "$PWD/all_ko_612" | wc -l
 
-      - name: Upload Fase-0 + Batch-1 Artifacts
+      - name: Upload Fase-0 + All Built 6.12 Modules Bundle
         uses: actions/upload-artifact@v4
         with:
-          name: chagall-612-fase0-and-batch1
+          name: chagall-612-full-bundle
           path: |
             kernel_612/out/arch/arm64/boot/Image.lz4
-            port_612/**/*.ko
+            all_ko_612/*.ko
           retention-days: 7
