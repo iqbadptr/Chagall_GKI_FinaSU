@@ -198,8 +198,11 @@ jobs:
           sed -i '31s/__assign_str([^;]*);/__assign_str(name);/' "$PWD/mtk_dev_mod/drivers/usb/mtu3/mtu3_trace.h" 2>/dev/null || true
           ln -sf "$PWD/kernel_612/drivers/iommu/dma-iommu.h" "$PWD/mtk_dev_mod/drivers/iommu/dma-iommu.h" 2>/dev/null || true
           ln -sf "$PWD/kernel_612/drivers/iommu/iommu-sva.h" "$PWD/mtk_dev_mod/drivers/iommu/iommu-sva.h" 2>/dev/null || true
+          cp -f "$PWD/kernel_612/drivers/regulator/internal.h" "$PWD/mtk_dev_mod/drivers/regulator/internal.h" 2>/dev/null || true
           sed -i '1i #include "internal.h"' "$PWD/mtk_dev_mod/drivers/regulator/mtk-dvfsrc-regulator.c" 2>/dev/null || true
-          grep -rl "ret = dma_set_max_seg_size(" mtk_dev_mod/drivers/ | xargs -r sed -i 's/ret = dma_set_max_seg_size(/dma_set_max_seg_size(/g'
+          # Linux 6.12 mtk_iommu.c: fwspec->ops removed, mtk_iommu_set_ops removed
+          sed -i 's/fwspec->ops != &mtk_iommu_ops/false/g; s/mtk_iommu_set_ops(/\/\/ mtk_iommu_set_ops(/g' "$PWD/mtk_dev_mod/drivers/iommu/mtk_iommu.c" 2>/dev/null || true
+          grep -rl "dma_set_max_seg_size(" mtk_dev_mod/drivers/ | xargs -r sed -i -E 's/[a-zA-Z0-9_]+[[:space:]]*=[[:space:]]*dma_set_max_seg_size\(/dma_set_max_seg_size(/g'
           ln -sf "$PWD/kernel_612/drivers/dma/virt-dma.h" "$PWD/mtk_dev_mod/drivers/dma/virt-dma.h" 2>/dev/null || true
           ln -sf "$PWD/kernel_612/drivers/pci/pci.h" "$PWD/mtk_dev_mod/drivers/pci/pci.h" 2>/dev/null || true
           rm -f "$PWD/mtk_dev_mod/drivers/spi/fp_spi.h" && touch "$PWD/mtk_dev_mod/drivers/spi/fp_spi.h"
