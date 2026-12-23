@@ -194,6 +194,7 @@ jobs:
           ln -sf "$PWD/kernel_612/drivers/dma/virt-dma.h" "$PWD/mtk_dev_mod/drivers/dma/virt-dma.h" 2>/dev/null || true
           rm -f "$PWD/mtk_dev_mod/drivers/spi/fp_spi.h" && touch "$PWD/mtk_dev_mod/drivers/spi/fp_spi.h"
           sed -i 's|\$(srctree)/\$(src)|\$(src)|g' "$PWD/mtk_dev_mod/drivers/clk/mediatek/Makefile"
+          sed -i '1i static void devapc_dump(void) {}' "$PWD/mtk_dev_mod/drivers/clk/mediatek/clkchk-mt6899.c"
           cp -rf "$PWD/mtk_dev_mod/include/dt-bindings/"* "$PWD/kernel_612/include/dt-bindings/" 2>/dev/null || true
           cp -rf "$PWD/mtk_dev_mod/include/soc/mediatek/"* "$PWD/kernel_612/include/soc/mediatek/" 2>/dev/null || true
           cp -rf "$PWD/mtk_dev_mod/include/linux/soc/mediatek/"* "$PWD/kernel_612/include/linux/soc/mediatek/" 2>/dev/null || true
