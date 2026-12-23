@@ -111,7 +111,7 @@ jobs:
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j"$(nproc)" Image.lz4 modules
           ls -lh out/arch/arm64/boot/Image.lz4
 
-      - name: Compile Fase-2 Batch-1 + mitee_drv Vendor Modules
+      - name: Compile Fase-2 Batch-1 + mitee_drv + xiaomi_touch Vendor Modules
         run: |
           export PATH="$HOME/toolchain/bin:$PATH"
           make -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
@@ -119,7 +119,8 @@ jobs:
           git clone --depth=1 https://github.com/Mashopy/vendor_xiaomi_opensource_mitee_drv.git mitee_drv
           make -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mitee_drv" CONFIG_MITEE_SUPPORT=m \
-            EXTRA_CFLAGS="-I$PWD/mitee_drv/include" -j"$(nproc)" modules || echo "MITEE_BUILD_NEEDS_612_ADAPTATION"
+            ccflags-y="-I$PWD/mitee_drv/include -I$PWD/mitee_drv/include/tee" \
+            -j"$(nproc)" modules || echo "MITEE_BUILD_NEEDS_612_ADAPTATION"
           find port_612 mitee_drv -name "*.ko" -exec ls -lh {} \;
           find port_612 mitee_drv -name "*.ko" -exec modinfo {} \; | grep -E "filename:|vermagic:|depends:"
 
