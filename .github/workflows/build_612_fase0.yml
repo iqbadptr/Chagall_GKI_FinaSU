@@ -77,6 +77,19 @@ jobs:
           echo "SUSFS HEAD:"
           git -C susfs4ksu rev-parse --short HEAD
 
+      - name: Apply SUSFS4KSU (gki-android16-6.12)
+        if: ${{ inputs.enable_susfs != 'false' }}
+        run: |
+          cp -r susfs4ksu/kernel_patches/fs/* kernel_612/fs/
+          cp -r susfs4ksu/kernel_patches/include/linux/* kernel_612/include/linux/
+          cd kernel_612
+          PATCH_FILE=$(ls ../susfs4ksu/kernel_patches/50_add_susfs_in_gki-android16-6.12*.patch | head -n 1)
+          echo "Applying $PATCH_FILE"
+          patch -p1 --fuzz=3 < "$PATCH_FILE"
+          REJ_COUNT=$(find . -name "*.rej" | wc -l)
+          echo "SUSFS .rej count: $REJ_COUNT"
+          test "$REJ_COUNT" -eq 0
+
       - name: Record Fase-0 summary
         env:
           KBRANCH: ${{ inputs.kernel_branch || 'android16-6.12' }}
@@ -98,13 +111,17 @@ jobs:
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j"$(nproc)" Image.lz4 modules
           ls -lh out/arch/arm64/boot/Image.lz4
 
-      - name: Compile Fase-2 Batch-1 Vendor Modules (simtray, hwid, xm_power)
+      - name: Compile Fase-2 Batch-1 + mitee_drv Vendor Modules
         run: |
           export PATH="$HOME/toolchain/bin:$PATH"
           make -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/port_612" -j"$(nproc)" modules
-          find port_612 -name "*.ko" -exec ls -lh {} \;
-          find port_612 -name "*.ko" -exec modinfo {} \; | grep -E "filename:|vermagic:|depends:"
+          git clone --depth=1 https://github.com/Mashopy/vendor_xiaomi_opensource_mitee_drv.git mitee_drv
+          make -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/mitee_drv" CONFIG_MITEE_SUPPORT=m \
+            EXTRA_CFLAGS="-I$PWD/mitee_drv/include" -j"$(nproc)" modules || echo "MITEE_BUILD_NEEDS_612_ADAPTATION"
+          find port_612 mitee_drv -name "*.ko" -exec ls -lh {} \;
+          find port_612 mitee_drv -name "*.ko" -exec modinfo {} \; | grep -E "filename:|vermagic:|depends:"
 
       - name: Upload Fase-0 + Batch-1 Artifacts
         uses: actions/upload-artifact@v4
