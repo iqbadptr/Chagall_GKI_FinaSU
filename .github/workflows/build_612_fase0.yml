@@ -45,12 +45,22 @@ jobs:
             bc bison build-essential ccache cpio curl dwarves flex git kmod \
             libdw-dev libelf-dev libncurses-dev libssl-dev lz4 python3 rsync zstd
 
+      - name: Checkout exp-6.12 (vendor modules)
+        uses: actions/checkout@v4
+
+      - name: Cache Android Clang r547379
+        id: cache-clang
+        uses: actions/cache@v4
+        with:
+          path: ~/toolchain
+          key: android-clang-r547379-v1
+
       - name: Download Android Clang (r547379 / 6.12 compatible)
+        if: steps.cache-clang.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$HOME/toolchain"
-          curl -sSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz" | tar -xz -C "$HOME/toolchain" || true
-          echo "Verify clang:"
-          ls -la "$HOME/toolchain/bin" || true
+          curl -sSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz" | tar -xz -C "$HOME/toolchain"
+          ls -la "$HOME/toolchain/bin" | head -n 20
 
       - name: Shallow clone ACK android16-6.12
         env:
@@ -78,17 +88,29 @@ jobs:
           echo "- SUSFS enabled: \`${{ inputs.enable_susfs != false }}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Mode: \`$BTARGET\` (isolated from 6.6.165 LTS daily)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Configure & build Image.lz4 (Fase-0)
+      - name: Configure & build Image.lz4 + modules (Fase-0)
         working-directory: kernel_612
         run: |
           export PATH="$HOME/toolchain/bin:$PATH"
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
-          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j"$(nproc)" Image.lz4
+          ./scripts/config --file out/.config -d DEBUG_INFO_BTF -d DEBUG_INFO_DWARF5 -d DEBUG_INFO_DWARF4
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j"$(nproc)" Image.lz4 modules
           ls -lh out/arch/arm64/boot/Image.lz4
 
-      - name: Upload Fase-0 Artifact
+      - name: Compile Fase-2 Batch-1 Vendor Modules (simtray, hwid, xm_power)
+        run: |
+          export PATH="$HOME/toolchain/bin:$PATH"
+          make -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/port_612" -j"$(nproc)" modules
+          find port_612 -name "*.ko" -exec ls -lh {} \;
+          find port_612 -name "*.ko" -exec modinfo {} \; | grep -E "filename:|vermagic:|depends:"
+
+      - name: Upload Fase-0 + Batch-1 Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: chagall-612-fase0-Image-lz4
-          path: kernel_612/out/arch/arm64/boot/Image.lz4
+          name: chagall-612-fase0-and-batch1
+          path: |
+            kernel_612/out/arch/arm64/boot/Image.lz4
+            port_612/**/*.ko
           retention-days: 7
