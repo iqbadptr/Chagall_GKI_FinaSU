@@ -6,6 +6,7 @@ on:
       - exp-6.12
     paths:
       - ".github/workflows/build_612_fase0.yml"
+      - "port_612/**"
   workflow_dispatch:
     inputs:
       kernel_branch:
