@@ -265,7 +265,8 @@ jobs:
             ccflags-y="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -DCONFIG_MI_THERMAL_INTERFACE_MODULE=1 -DCONFIG_DRM_MEDIATEK_V2_MODULE=1 -DCONFIG_MI_DISP_MODULE=1 -Wno-error" \
             -j"$(nproc)" modules 2>&1 | tee -a sweep_touch.log || true
 
-          echo "=== [5] Fase-5: Display (mediatek_v2 from bsp-chagall-w-oss) Sweep ==="
+          echo "=== [5] Fase-5: Display (mediatek-drm from bsp-chagall-w-oss) Sweep ==="
+          echo "obj-m += mediatek-drm.o" >> "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/Makefile"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2" \
             DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
