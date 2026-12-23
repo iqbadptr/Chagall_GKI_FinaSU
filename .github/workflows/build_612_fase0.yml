@@ -128,13 +128,16 @@ jobs:
         run: |
           export PATH="$HOME/toolchain/bin:$PATH"
           git clone --depth=1 -b bsp-chagall-w-oss https://github.com/MiCode/MTK_kernel_device_modules.git mtk_dev_mod
+          ln -sf "$PWD/kernel_612/drivers/pinctrl/core.h" "$PWD/mtk_dev_mod/drivers/pinctrl/core.h"
+          mkdir -p "$PWD/mtk_dev_mod/drivers/gpio"
+          ln -sf "$PWD/kernel_612/drivers/gpio/gpiolib.h" "$PWD/mtk_dev_mod/drivers/gpio/gpiolib.h"
           make -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/pinctrl/mediatek" \
             CONFIG_DEVICE_MODULES_EINT_MTK=m \
             CONFIG_DEVICE_MODULES_PINCTRL_MTK_V2=m \
             CONFIG_DEVICE_MODULES_PINCTRL_MTK_PARIS=m \
             CONFIG_DEVICE_MODULES_PINCTRL_MT6899=m \
-            ccflags-y="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/pinctrl/mediatek" \
+            ccflags-y="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/pinctrl/mediatek -DCONFIG_DEVICE_MODULES_EINT_MTK_MODULE=1 -DCONFIG_DEVICE_MODULES_PINCTRL_MTK_V2_MODULE=1 -DCONFIG_DEVICE_MODULES_PINCTRL_MTK_PARIS_MODULE=1 -DCONFIG_DEVICE_MODULES_PINCTRL_MT6899_MODULE=1" \
             -j"$(nproc)" modules || echo "MT6899_PINCTRL_NEEDS_612_ADAPTATION"
           find mtk_dev_mod/drivers/pinctrl/mediatek -name "*.ko" -exec ls -lh {} \;
 
