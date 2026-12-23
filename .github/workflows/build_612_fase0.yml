@@ -285,6 +285,7 @@ jobs:
             CONFIG_MMPROFILE=m ccflags-y="$DRM_INC" -j"$(nproc)" modules 2>&1 | tee sweep_mmp.log || true
           echo "--- Building mml (mtk-mml) ---"
           sed -i 's/of_property_for_each_u32(node, "dbg-reg-offsets", prop, p, value)/of_property_for_each_u32(node, "dbg-reg-offsets", value)/g' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/mtk-mml-sys.c"
+          sed -i 's/mml_fatal("mml", /pr_err("mml: " /g' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/mtk-mml-core.c" "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/mtk-mml-driver.c"
           sed -i '1i #define mml_pq_util_aee(...) do {} while (0)' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/mtk-mml-pq-core.h"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
