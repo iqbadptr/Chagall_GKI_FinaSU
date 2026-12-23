@@ -175,12 +175,14 @@ jobs:
       - name: Fase-3d Test Compile MT6899 UFS Host (ufs-mediatek-mod)
         run: |
           export PATH="$HOME/toolchain/bin:$PATH"
+          sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|g' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek-mimic.c"
+          sed -i '1i #include <linux/of.h>' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek.h"
           make -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/ufs" \
             DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" \
             MTK_PLATFORM=mt6899 \
             CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=m \
-            ccflags-y="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/ufs -I$PWD/kernel_612/drivers/ufs/core -DCONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK_MODULE=1" \
+            ccflags-y="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/ufs -I$PWD/kernel_612/drivers/ufs/core -I$PWD/kernel_612/drivers/ufs/host -DCONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK_MODULE=1" \
             -j"$(nproc)" modules || echo "MT6899_UFS_HOST_NEEDS_612_ADAPTATION"
           find mtk_dev_mod/drivers/ufs -name "*.ko" -exec ls -lh {} \;
 
