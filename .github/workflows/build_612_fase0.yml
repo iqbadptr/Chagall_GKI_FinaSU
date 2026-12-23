@@ -237,13 +237,14 @@ jobs:
           sed -i '/\.cb_mutex/d' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
           sed -i 's/static int xiaomi_touch_remove/static void xiaomi_touch_remove/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
           sed -i '4120,4135s/return 0;/return;/' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
-          sed -i 's/int (\*set_cur_value)/int (*touch_dfs_test)(int);\n\tint (*set_cur_value)/' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_common.h
+          sed -i 's/struct xiaomi_touch_interface {/struct xiaomi_touch_interface {\n\tint (*touch_dfs_test)(int);/' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_common.h
           # Port NT38771 to Linux 6.12
           sed -i '1i extern void dsi_panel_gesture_enable(int enable);' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
           sed -i 's/strlcpy(/strscpy(/g' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
           sed -i 's/->master/->controller/g; s/SPI_MASTER_HALF_DUPLEX/SPI_CONTROLLER_HALF_DUPLEX/g' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
           # Port mi_thermal_interface.c to Linux 6.12
           sed -i "s|../../../../kernel-6.6/drivers/base/base.h|$PWD/kernel_612/drivers/base/base.h|g" xiaomi_dash/drivers/thermal/xiaomi/mi_thermal_interface.c
+          sed -i '20,35s/^#if.*/#if 1/' xiaomi_dash/drivers/thermal/xiaomi/mi_thermal_interface.c
 
           sed -i 's/xiaomi_touch_dash/xiaomi_touch_chagall/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/Makefile
           sed -i 's/nt38771_touch_dash/nt38771_touch_chagall/g' xiaomi_dash/drivers/input/touchscreen/NT38771/Makefile
@@ -254,6 +255,7 @@ jobs:
             -j"$(nproc)" modules 2>&1 | tee sweep_touch.log || true
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/xiaomi_dash/drivers/input/touchscreen/NT38771" \
+            KBUILD_EXTRA_SYMBOLS="$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/Module.symvers" \
             CONFIG_TOUCHSCREEN_NT38771=m \
             ccflags-y="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -DCONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON_MODULE=1 -Wno-error" \
             -j"$(nproc)" modules 2>&1 | tee -a sweep_touch.log || true
