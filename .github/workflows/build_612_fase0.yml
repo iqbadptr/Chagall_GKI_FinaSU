@@ -191,8 +191,11 @@ jobs:
           grep -rl "\bno_llseek\b" mtk_dev_mod/drivers/ | xargs -r sed -i 's/\bno_llseek\b/noop_llseek/g'
           grep -rl "\bpwm_apply_state(" mtk_dev_mod/drivers/ | xargs -r sed -i 's/\bpwm_apply_state(/pwm_apply_might_sleep(/g'
           grep -rl "__assign_str(" mtk_dev_mod/drivers/ | xargs -r sed -i -E 's/__assign_str\(([a-zA-Z0-9_]+),[[:space:]]*[^(),]+\)/__assign_str(\1)/g'
-          grep -rl "spi_master" mtk_dev_mod/drivers/spi/ | xargs -r sed -i 's/\bstruct spi_master\b/struct spi_controller/g; s/\bspi_master_/spi_controller_/g'
+          grep -rl "spi_master\|->master" mtk_dev_mod/drivers/spi/ | xargs -r sed -i 's/\bstruct spi_master\b/struct spi_controller/g; s/\bspi_master_/spi_controller_/g; s/->master\b/->controller/g'
+          sed -i 's/spi->cs_gpiod)/spi->cs_gpiods[0])/g' "$PWD/mtk_dev_mod/drivers/spi/spi-mt65xx.c" 2>/dev/null || true
           sed -i '1i static inline void mt_irq_dump_status(unsigned int irq) {}' "$PWD/mtk_dev_mod/drivers/spi/spi-mt65xx.c" 2>/dev/null || true
+          sed -i '31s/__assign_str([^;]*);/__assign_str(name);/' "$PWD/mtk_dev_mod/drivers/usb/mtu3/mtu3_trace.h" 2>/dev/null || true
+          ln -sf "$PWD/kernel_612/drivers/iommu/dma-iommu.h" "$PWD/mtk_dev_mod/drivers/iommu/dma-iommu.h" 2>/dev/null || true
           grep -rl "ret = dma_set_max_seg_size(" mtk_dev_mod/drivers/ | xargs -r sed -i 's/ret = dma_set_max_seg_size(/dma_set_max_seg_size(/g'
           ln -sf "$PWD/kernel_612/drivers/dma/virt-dma.h" "$PWD/mtk_dev_mod/drivers/dma/virt-dma.h" 2>/dev/null || true
           ln -sf "$PWD/kernel_612/drivers/pci/pci.h" "$PWD/mtk_dev_mod/drivers/pci/pci.h" 2>/dev/null || true
@@ -211,7 +214,7 @@ jobs:
           cp -rf "$PWD/mtk_dev_mod/include/linux/soc/mediatek/"* "$PWD/kernel_612/include/linux/soc/mediatek/" 2>/dev/null || true
           cp -rf "$PWD/mtk_dev_mod/include/linux/mailbox/"* "$PWD/kernel_612/include/linux/mailbox/" 2>/dev/null || true
           cp -rf "$PWD/mtk_dev_mod/include/linux/rpmb.h" "$PWD/kernel_612/include/linux/rpmb.h" 2>/dev/null || true
-          for hdir in mfd regulator power phy spi usb iio platform_data; do
+          for hdir in mfd regulator power phy spi usb iio platform_data rpmsg; do
             mkdir -p "$PWD/kernel_612/include/linux/$hdir"
             cp -rf "$PWD/mtk_dev_mod/include/linux/$hdir/"* "$PWD/kernel_612/include/linux/$hdir/" 2>/dev/null || true
           done
