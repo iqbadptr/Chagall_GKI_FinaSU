@@ -418,7 +418,8 @@ static int fp_probe(struct platform_device *pdev)
 		goto err_class;
 	}
 
-	sysfs_create_group(&pdev->dev.kobj, &fp_attr_group);
+	if (sysfs_create_group(&pdev->dev.kobj, &fp_attr_group))
+		dev_warn(&pdev->dev, "failed to create fingerdown sysfs group\n");
 	fp_create_input_device(fp);
 	fp_netlink_init(fp);
 
