@@ -192,6 +192,10 @@ jobs:
           cp -rf "$PWD/mtk_dev_mod/include/linux/soc/mediatek/"* "$PWD/kernel_612/include/linux/soc/mediatek/" 2>/dev/null || true
           cp -rf "$PWD/mtk_dev_mod/include/linux/mailbox/"* "$PWD/kernel_612/include/linux/mailbox/" 2>/dev/null || true
           cp -rf "$PWD/mtk_dev_mod/include/linux/rpmb.h" "$PWD/kernel_612/include/linux/rpmb.h" 2>/dev/null || true
+          for hdir in mfd regulator power phy spi usb iio; do
+            mkdir -p "$PWD/kernel_612/include/linux/$hdir"
+            cp -rf "$PWD/mtk_dev_mod/include/linux/$hdir/"* "$PWD/kernel_612/include/linux/$hdir/" 2>/dev/null || true
+          done
 
           BASE_INC="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/include/uapi -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/clk/mediatek -I$PWD/mtk_dev_mod/drivers/ufs -I$PWD/kernel_612/drivers/ufs/core -I$PWD/kernel_612/drivers/ufs/host -DCONFIG_MTK_CMDQ_MBOX_EXT=1 -DCONFIG_DEVICE_MODULES_MTK_SMI=1 -DIOMMU_BRING_UP=0 -Wno-error=unused-value -Wno-error=unused-variable -Wno-error=return-type -Wno-error=incompatible-function-pointer-types"
 
