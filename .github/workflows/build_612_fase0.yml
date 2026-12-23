@@ -265,10 +265,18 @@ jobs:
             ccflags-y="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -DCONFIG_MI_THERMAL_INTERFACE_MODULE=1 -DCONFIG_DRM_MEDIATEK_V2_MODULE=1 -DCONFIG_MI_DISP_MODULE=1 -Wno-error" \
             -j"$(nproc)" modules 2>&1 | tee -a sweep_touch.log || true
 
+          echo "=== [5] Fase-5: Display (mediatek_v2 / mi_disp) Sweep ==="
+          make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2" \
+            DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
+            CONFIG_DRM_MEDIATEK_V2=m CONFIG_MI_DISP=y \
+            ccflags-y="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -DCONFIG_DRM_MEDIATEK_V2_MODULE=1 -DCONFIG_MI_DISP=1 -Wno-error" \
+            -j"$(nproc)" modules 2>&1 | tee sweep_drm.log || true
+
           echo "=== SUMMARY: ALL BUILT .KO ==="
           find port_612 mitee_drv mtk_dev_mod xiaomi_dash -name "*.ko" -exec ls -lh {} \;
-          echo "=== SUMMARY: TOUCH ERRORS ==="
-          grep -hE "error:|fatal error:" sweep_touch.log | sort -u | head -n 30 || true
+          echo "=== SUMMARY: DRM ERRORS (TOP 25) ==="
+          grep -hE "error:|fatal error:" sweep_drm.log | sort -u | head -n 25 || true
 
       - name: Upload Fase-0 + Batch-1 Artifacts
         uses: actions/upload-artifact@v4
