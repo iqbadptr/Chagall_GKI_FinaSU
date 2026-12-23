@@ -53,12 +53,14 @@ jobs:
           ls -la "$HOME/toolchain/bin" || true
 
       - name: Shallow clone ACK android16-6.12
+        env:
+          KBRANCH: ${{ inputs.kernel_branch || 'android16-6.12' }}
         run: |
-          git clone --depth=1 -b "${{ inputs.kernel_branch }}" \
+          git clone --depth=1 -b "$KBRANCH" \
             https://android.googlesource.com/kernel/common kernel_612
 
       - name: Clone SUSFS4KSU (gki-android16-6.12)
-        if: ${{ inputs.enable_susfs }}
+        if: ${{ inputs.enable_susfs != false }}
         run: |
           git clone --depth=1 -b gki-android16-6.12 \
             https://gitlab.com/simonpunk/susfs4ksu.git susfs4ksu
@@ -66,12 +68,15 @@ jobs:
           git -C susfs4ksu rev-parse --short HEAD
 
       - name: Record Fase-0 summary
+        env:
+          KBRANCH: ${{ inputs.kernel_branch || 'android16-6.12' }}
+          BTARGET: ${{ inputs.build_target || 'gki_image_only' }}
         run: |
           echo "### Fase-0 android16-6.12 Ready" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Kernel branch: \`${{ inputs.kernel_branch }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Kernel branch: \`$KBRANCH\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Kernel version: \`$(make -s -C kernel_612 kernelversion)\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- SUSFS enabled: \`${{ inputs.enable_susfs }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Mode: \`${{ inputs.build_target }}\` (isolated from 6.6.165 LTS daily)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- SUSFS enabled: \`${{ inputs.enable_susfs != false }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Mode: \`$BTARGET\` (isolated from 6.6.165 LTS daily)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Configure & build Image.lz4 (Fase-0)
         working-directory: kernel_612
