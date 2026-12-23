@@ -231,17 +231,28 @@ jobs:
           echo "=== [4] Xiaomi Touch (xiaomi_touch_chagall + nt38771_touch_chagall) + Thermal ==="
           git clone --depth=1 https://github.com/Content-Creation-Club/android_kernel_device_modules_xiaomi_dash.git xiaomi_dash
           grep -rl "<asm/unaligned.h>" xiaomi_dash/ | xargs -r sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|g'
+          # Port xiaomi_touch_core.c to Linux 6.12
+          sed -i '1i #include <linux/vmalloc.h>' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
+          sed -i 's/no_llseek/noop_llseek/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
+          sed -i '/\.cb_mutex/d' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
+          sed -i 's/static int xiaomi_touch_remove/static void xiaomi_touch_remove/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
+          # Port NT38771 to Linux 6.12
+          sed -i 's/strlcpy(/strscpy(/g' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
+          sed -i 's/->master/->controller/g; s/SPI_MASTER_HALF_DUPLEX/SPI_CONTROLLER_HALF_DUPLEX/g' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
+          # Port mi_thermal_interface.c to Linux 6.12
+          sed -i "s|../../../../kernel-6.6/drivers/base/base.h|$PWD/kernel_612/drivers/base/base.h|g" xiaomi_dash/drivers/thermal/xiaomi/mi_thermal_interface.c
+
           sed -i 's/xiaomi_touch_dash/xiaomi_touch_chagall/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/Makefile
           sed -i 's/nt38771_touch_dash/nt38771_touch_chagall/g' xiaomi_dash/drivers/input/touchscreen/NT38771/Makefile
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch" \
             CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON=m \
-            ccflags-y="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -Wno-error" \
+            ccflags-y="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -DCONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON_MODULE=1 -Wno-error" \
             -j"$(nproc)" modules 2>&1 | tee sweep_touch.log || true
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/xiaomi_dash/drivers/input/touchscreen/NT38771" \
             CONFIG_TOUCHSCREEN_NT38771=m \
-            ccflags-y="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -Wno-error" \
+            ccflags-y="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -DCONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON_MODULE=1 -Wno-error" \
             -j"$(nproc)" modules 2>&1 | tee -a sweep_touch.log || true
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/xiaomi_dash/drivers/thermal/xiaomi" \
