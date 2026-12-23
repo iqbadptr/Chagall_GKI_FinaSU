@@ -1,6 +1,11 @@
 name: Fase-0 GKI android16-6.12 (Chagall Experimental)
 
 on:
+  push:
+    branches:
+      - exp-6.12
+    paths:
+      - ".github/workflows/build_612_fase0.yml"
   workflow_dispatch:
     inputs:
       kernel_branch:
