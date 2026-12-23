@@ -189,7 +189,7 @@ jobs:
           cp -rf "$PWD/mtk_dev_mod/include/soc/mediatek/"* "$PWD/kernel_612/include/soc/mediatek/" 2>/dev/null || true
           cp -rf "$PWD/mtk_dev_mod/include/linux/soc/mediatek/"* "$PWD/kernel_612/include/linux/soc/mediatek/" 2>/dev/null || true
 
-          BASE_INC="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/include/uapi -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/clk/mediatek -I$PWD/mtk_dev_mod/drivers/ufs -I$PWD/kernel_612/drivers/ufs/core -I$PWD/kernel_612/drivers/ufs/host -Wno-error=unused-value -Wno-error=unused-variable"
+          BASE_INC="-I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/include/uapi -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/clk/mediatek -I$PWD/mtk_dev_mod/drivers/ufs -I$PWD/kernel_612/drivers/ufs/core -I$PWD/kernel_612/drivers/ufs/host -Wno-error=unused-value -Wno-error=unused-variable -Wno-error=return-type"
 
           echo "=== [1] UFS Host ==="
           sed -i '1i #include <linux/of.h>' "$PWD/mtk_dev_mod/drivers/ufs/ufs-mediatek.h"
@@ -228,10 +228,25 @@ jobs:
               ccflags-y="$BASE_INC" -j"$(nproc)" modules 2>&1 | tee -a sweep_soc.log || true
           done
 
+          echo "=== [4] Xiaomi Touch (xiaomi_touch_chagall + nt38771_touch_chagall) + Thermal ==="
+          git clone --depth=1 https://github.com/Content-Creation-Club/android_kernel_device_modules_xiaomi_dash.git xiaomi_dash
+          sed -i 's/xiaomi_touch_dash/xiaomi_touch_chagall/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/Makefile
+          sed -i 's/nt38771_touch_dash/nt38771_touch_chagall/g' xiaomi_dash/drivers/input/touchscreen/NT38771/Makefile
+          make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch" \
+            CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON=m \
+            ccflags-y="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -Wno-error" \
+            -j"$(nproc)" modules 2>&1 | tee sweep_touch.log || true
+          make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/xiaomi_dash/drivers/input/touchscreen/NT38771" \
+            CONFIG_TOUCHSCREEN_NT38771=m \
+            ccflags-y="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -Wno-error" \
+            -j"$(nproc)" modules 2>&1 | tee -a sweep_touch.log || true
+
           echo "=== SUMMARY: ALL BUILT .KO ==="
-          find port_612 mitee_drv mtk_dev_mod -name "*.ko" -exec ls -lh {} \;
-          echo "=== SUMMARY: UNIQUE ERRORS ==="
-          grep -hE "error:|fatal error:" sweep_*.log | sort -u | head -n 60 || true
+          find port_612 mitee_drv mtk_dev_mod xiaomi_dash -name "*.ko" -exec ls -lh {} \;
+          echo "=== SUMMARY: TOUCH ERRORS ==="
+          grep -hE "error:|fatal error:" sweep_touch.log | sort -u | head -n 30 || true
 
       - name: Upload Fase-0 + Batch-1 Artifacts
         uses: actions/upload-artifact@v4
