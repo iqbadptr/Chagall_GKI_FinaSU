@@ -364,7 +364,7 @@ jobs:
           grep -rl "strlcpy(" mtk_mod/ mtkcam_mod/ | xargs -r sed -i 's/\bstrlcpy(/strscpy(/g'
           grep -rl "\bno_llseek\b" mtk_mod/ mtkcam_mod/ | xargs -r sed -i 's/\bno_llseek\b/noop_llseek/g'
           MALI_DIR="$PWD/mtk_mod/gpu/gpu_mali/mali_avalon/mali-r49p1"
-          VDLKM_INC="-include /tmp/mtk_autoconf.h $DRM_INC -I$PWD/mtk_mod/conninfra/include -I$PWD/mtk_mod/connfem/include -I$PWD/mtk_mod/common/debug_utility -I$PWD/mtk_mod/mt66xx/include -I$PWD/mtk_mod/mt66xx/include/btif -I$PWD/mtk_mod/gen4-mt79xx/include -I$PWD/mtk_mod/gen4-mt79xx/include/nic -I$PWD/mtk_mod/gen4-mt79xx/include/mgmt -I$PWD/mtk_mod/gen4-mt79xx/os/linux/include -I$MALI_DIR/drivers/gpu/arm/midgard -I$MALI_DIR/drivers/gpu/arm/midgard/include -I$MALI_DIR/drivers/gpu/arm/midgard/backend/gpu"
+          VDLKM_INC="-include /tmp/mtk_autoconf.h $DRM_INC -I$PWD/mtk_mod/conninfra/include -I$PWD/mtk_mod/connfem/include -I$PWD/mtk_mod/common/debug_utility -I$PWD/mtk_mod/mt66xx/include -I$PWD/mtk_mod/mt66xx/include/btif -I$PWD/mtk_mod/gen4-mt79xx/include -I$PWD/mtk_mod/gen4-mt79xx/include/nic -I$PWD/mtk_mod/gen4-mt79xx/include/mgmt -I$PWD/mtk_mod/gen4-mt79xx/include/nan -I$PWD/mtk_mod/gen4-mt79xx/os -I$PWD/mtk_mod/gen4-mt79xx/os/linux/include -I$MALI_DIR/drivers/gpu/arm/midgard -I$MALI_DIR/drivers/gpu/arm/midgard/include -I$MALI_DIR/drivers/gpu/arm/midgard/backend/gpu"
           for sub in connfem conninfra gps mt66xx gpu/mt6899 gen4-mt79xx; do
             echo "--- vendor_dlkm: mtk_mod/$sub ---"
             make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
