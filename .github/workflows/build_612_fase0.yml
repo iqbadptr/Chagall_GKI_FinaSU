@@ -369,10 +369,12 @@ jobs:
           VDLKM_INC="-include /tmp/mtk_autoconf.h -I$PWD/mtk_mod/gen4-mt79xx/os/linux/include $DRM_INC $AUTO_WIFI_BT_INC -I$PWD/mtk_dev_mod/include/soc/mediatek -I$PWD/mtk_mod/common -I$PWD/mtk_mod/common/debug_utility -I$PWD/mtk_mod/conninfra/conn_drv/connv2/debug_utility -I$PWD/mtk_dev_mod/drivers/misc/mediatek/audio_ipi/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/btif/common/inc -I$PWD/mtk_dev_mod/drivers/soc/mediatek/mmdvfs -I$PWD/mtkcam_mod/imgsys/imgsys/cmdq/isp8 -I$PWD/mtkcam_mod/imgsys/imgsys/isp71 -I$PWD/mtk_dev_mod/sound/soc/mediatek/audio_dsp -I$PWD/mtk_mod/gen4-mt79xx/include/nic -I$PWD/mtk_mod/gen4-mt79xx/include/mgmt -I$PWD/mtk_mod/gen4-mt79xx/include/nan -I$PWD/mtk_mod/gen4-mt79xx/os -I$MALI_DIR/drivers/gpu/arm/midgard -I$MALI_DIR/drivers/gpu/arm/midgard/include -I$MALI_DIR/drivers/gpu/arm/midgard/backend/gpu -I$MALI_DIR/drivers/gpu/arm/midgard/platform/devicetree -I$MALI_DIR/drivers/gpu/arm/midgard/platform/mtk_platform_common"
           for sub in connfem conninfra gps mt66xx gpu/mt6899 gen4-mt79xx; do
             echo "--- vendor_dlkm: mtk_mod/$sub ---"
+            EXTRA_SUB=""
+            [ "$sub" = "gen4-mt79xx" ] && EXTRA_SUB="-D_HIF_AXI=1 -DCFG_SUPPORT_WFD=1 -DCFG_SUPPORT_NAN=1"
             make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
-              M="$PWD/mtk_mod/$sub" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
+              M="$PWD/mtk_mod/$sub" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 HIF=axi \
               $MTK_M_CFGS \
-              ccflags-y="$VDLKM_INC" \
+              ccflags-y="$VDLKM_INC $EXTRA_SUB" \
               -j"$(nproc)" modules 2>&1 | tee -a sweep_vdlkm.log || true
           done
           echo "--- vendor_dlkm: sound/soc/mediatek/mt6899 ---"
