@@ -357,30 +357,41 @@ jobs:
               ccflags-y="-include /tmp/mtk_autoconf.h $DRM_INC" -j"$(nproc)" modules 2>&1 | tee -a sweep_vboot.log || true
           done
 
-          echo "=== [7] Fase-8: vendor_dlkm Sweep (GPU Mali MT6899 + Connectivity + Audio) ==="
+          echo "=== [7] Fase-8: vendor_dlkm Sweep (GPU Mali MT6899 + Connectivity + Wi-Fi + Audio + Camera) ==="
           git clone --depth=1 -b bsp-chagall-w-oss https://github.com/MiCode/MTK_kernel_modules.git mtk_mod
-          grep -rl "<asm/unaligned.h>" mtk_mod/ | xargs -r sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|g'
-          grep -rl "strlcpy(" mtk_mod/ | xargs -r sed -i 's/\bstrlcpy(/strscpy(/g'
-          grep -rl "\bno_llseek\b" mtk_mod/ | xargs -r sed -i 's/\bno_llseek\b/noop_llseek/g'
-          for sub in connfem conninfra gps mt66xx gpu/mt6899; do
+          git clone --depth=1 -b bsp-chagall-w-oss https://github.com/MiCode/mtkcam-kernel_device_modules.git mtkcam_mod
+          grep -rl "<asm/unaligned.h>" mtk_mod/ mtkcam_mod/ | xargs -r sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|g'
+          grep -rl "strlcpy(" mtk_mod/ mtkcam_mod/ | xargs -r sed -i 's/\bstrlcpy(/strscpy(/g'
+          grep -rl "\bno_llseek\b" mtk_mod/ mtkcam_mod/ | xargs -r sed -i 's/\bno_llseek\b/noop_llseek/g'
+          MALI_DIR=$(ls -d "$PWD/mtk_mod/gpu/gpu_mali/mali_avalon/mali-r49"* "$PWD/mtk_mod/gpu/gpu_mali/mali_avalon/mali-r44"* 2>/dev/null | head -n 1)
+          VDLKM_INC="-include /tmp/mtk_autoconf.h $DRM_INC -I$PWD/mtk_mod/conninfra/include -I$PWD/mtk_mod/connfem/include -I$PWD/mtk_mod/mt66xx/include -I$MALI_DIR/drivers/gpu/arm/midgard -I$MALI_DIR/drivers/gpu/arm/midgard/include -I$MALI_DIR/drivers/gpu/arm/midgard/backend/gpu"
+          for sub in connfem conninfra gps mt66xx gpu/mt6899 gen4-mt79xx; do
             echo "--- vendor_dlkm: mtk_mod/$sub ---"
             make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
               M="$PWD/mtk_mod/$sub" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
               $MTK_M_CFGS \
-              ccflags-y="-include /tmp/mtk_autoconf.h $DRM_INC -I$PWD/mtk_mod/conninfra/include -I$PWD/mtk_mod/connfem/include" \
+              ccflags-y="$VDLKM_INC" \
               -j"$(nproc)" modules 2>&1 | tee -a sweep_vdlkm.log || true
           done
           echo "--- vendor_dlkm: sound/soc/mediatek/mt6899 ---"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/sound/soc/mediatek/mt6899" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
             $MTK_M_CFGS \
-            ccflags-y="-include /tmp/mtk_autoconf.h $DRM_INC -I$PWD/mtk_dev_mod/sound/soc/mediatek/common" \
+            ccflags-y="$VDLKM_INC -I$PWD/mtk_dev_mod/sound/soc/mediatek/common" \
             -j"$(nproc)" modules 2>&1 | tee -a sweep_vdlkm.log || true
+          for cam in camsys imgsensor imgsys ccusys cam_cal mtk-hcp; do
+            echo "--- vendor_dlkm: mtkcam_mod/$cam ---"
+            make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+              M="$PWD/mtkcam_mod/$cam" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
+              $MTK_M_CFGS \
+              ccflags-y="$VDLKM_INC -I$PWD/mtkcam_mod/include" \
+              -j"$(nproc)" modules 2>&1 | tee -a sweep_vdlkm.log || true
+          done
 
           echo "=== SUMMARY: ALL BUILT .KO ==="
           mkdir -p "$PWD/all_ko_612"
-          find port_612 mitee_drv mtk_dev_mod xiaomi_dash mtk_mod -name "*.ko" -exec cp -f {} "$PWD/all_ko_612/" \;
-          find port_612 mitee_drv mtk_dev_mod xiaomi_dash mtk_mod -name "*.ko" -exec ls -lh {} \;
+          find port_612 mitee_drv mtk_dev_mod xiaomi_dash mtk_mod mtkcam_mod -name "*.ko" -exec cp -f {} "$PWD/all_ko_612/" \;
+          find port_612 mitee_drv mtk_dev_mod xiaomi_dash mtk_mod mtkcam_mod -name "*.ko" -exec ls -lh {} \;
           echo "=== TOTAL BUNDLED .KO IN all_ko_612 ==="
           ls -1 "$PWD/all_ko_612" | wc -l
 
