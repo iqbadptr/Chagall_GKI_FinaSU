@@ -370,9 +370,9 @@ jobs:
           for sub in connfem conninfra gps mt66xx gpu/mt6899 gen4-mt79xx; do
             echo "--- vendor_dlkm: mtk_mod/$sub ---"
             EXTRA_SUB=""
-            [ "$sub" = "gen4-mt79xx" ] && EXTRA_SUB="-D_HIF_AXI=1 -DCFG_SUPPORT_WFD=1 -DCFG_SUPPORT_NAN=1"
+            [ "$sub" = "gen4-mt79xx" ] && EXTRA_SUB="-D_HIF_AXI=1 -DCFG_SUPPORT_WFD=1 -DCFG_SUPPORT_NAN=1 -I$PWD/mtk_mod/gen4-mt79xx/os/linux/hif/axi/include -I$PWD/mtk_mod/gen4-mt79xx/include/nan/wpa_supp"
             make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
-              M="$PWD/mtk_mod/$sub" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 HIF=axi \
+              M="$PWD/mtk_mod/$sub" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 HIF=axi HIF_TYPE=axi \
               $MTK_M_CFGS \
               ccflags-y="$VDLKM_INC $EXTRA_SUB" \
               -j"$(nproc)" modules 2>&1 | tee -a sweep_vdlkm.log || true
