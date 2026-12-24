@@ -357,10 +357,30 @@ jobs:
               ccflags-y="-include /tmp/mtk_autoconf.h $DRM_INC" -j"$(nproc)" modules 2>&1 | tee -a sweep_vboot.log || true
           done
 
+          echo "=== [7] Fase-8: vendor_dlkm Sweep (GPU Mali MT6899 + Connectivity + Audio) ==="
+          git clone --depth=1 -b bsp-chagall-w-oss https://github.com/MiCode/MTK_kernel_modules.git mtk_mod
+          grep -rl "<asm/unaligned.h>" mtk_mod/ | xargs -r sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|g'
+          grep -rl "strlcpy(" mtk_mod/ | xargs -r sed -i 's/\bstrlcpy(/strscpy(/g'
+          grep -rl "\bno_llseek\b" mtk_mod/ | xargs -r sed -i 's/\bno_llseek\b/noop_llseek/g'
+          for sub in connfem conninfra gps mt66xx gpu/mt6899; do
+            echo "--- vendor_dlkm: mtk_mod/$sub ---"
+            make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+              M="$PWD/mtk_mod/$sub" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
+              $MTK_M_CFGS \
+              ccflags-y="-include /tmp/mtk_autoconf.h $DRM_INC -I$PWD/mtk_mod/conninfra/include -I$PWD/mtk_mod/connfem/include" \
+              -j"$(nproc)" modules 2>&1 | tee -a sweep_vdlkm.log || true
+          done
+          echo "--- vendor_dlkm: sound/soc/mediatek/mt6899 ---"
+          make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/mtk_dev_mod/sound/soc/mediatek/mt6899" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
+            $MTK_M_CFGS \
+            ccflags-y="-include /tmp/mtk_autoconf.h $DRM_INC -I$PWD/mtk_dev_mod/sound/soc/mediatek/common" \
+            -j"$(nproc)" modules 2>&1 | tee -a sweep_vdlkm.log || true
+
           echo "=== SUMMARY: ALL BUILT .KO ==="
           mkdir -p "$PWD/all_ko_612"
-          find port_612 mitee_drv mtk_dev_mod xiaomi_dash -name "*.ko" -exec cp -f {} "$PWD/all_ko_612/" \;
-          find port_612 mitee_drv mtk_dev_mod xiaomi_dash -name "*.ko" -exec ls -lh {} \;
+          find port_612 mitee_drv mtk_dev_mod xiaomi_dash mtk_mod -name "*.ko" -exec cp -f {} "$PWD/all_ko_612/" \;
+          find port_612 mitee_drv mtk_dev_mod xiaomi_dash mtk_mod -name "*.ko" -exec ls -lh {} \;
           echo "=== TOTAL BUNDLED .KO IN all_ko_612 ==="
           ls -1 "$PWD/all_ko_612" | wc -l
 
