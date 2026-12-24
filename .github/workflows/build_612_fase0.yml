@@ -363,8 +363,10 @@ jobs:
           grep -rl "<asm/unaligned.h>" mtk_mod/ mtkcam_mod/ | xargs -r sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|g'
           grep -rl "strlcpy(" mtk_mod/ mtkcam_mod/ | xargs -r sed -i 's/\bstrlcpy(/strscpy(/g'
           grep -rl "\bno_llseek\b" mtk_mod/ mtkcam_mod/ | xargs -r sed -i 's/\bno_llseek\b/noop_llseek/g'
+          grep -rl "dma_set_max_seg_size(" mtk_mod/ mtkcam_mod/ | xargs -r sed -i -E 's/[a-zA-Z0-9_]+[[:space:]]*=[[:space:]]*dma_set_max_seg_size\(/dma_set_max_seg_size(/g'
           MALI_DIR="$PWD/mtk_mod/gpu/gpu_mali/mali_avalon/mali-r49p1"
-          VDLKM_INC="-include /tmp/mtk_autoconf.h $DRM_INC -I$PWD/mtk_mod/conninfra/include -I$PWD/mtk_mod/connfem/include -I$PWD/mtk_mod/common/debug_utility -I$PWD/mtk_mod/mt66xx/include -I$PWD/mtk_mod/mt66xx/include/btif -I$PWD/mtk_mod/gen4-mt79xx/include -I$PWD/mtk_mod/gen4-mt79xx/include/nic -I$PWD/mtk_mod/gen4-mt79xx/include/mgmt -I$PWD/mtk_mod/gen4-mt79xx/include/nan -I$PWD/mtk_mod/gen4-mt79xx/os -I$PWD/mtk_mod/gen4-mt79xx/os/linux/include -I$MALI_DIR/drivers/gpu/arm/midgard -I$MALI_DIR/drivers/gpu/arm/midgard/include -I$MALI_DIR/drivers/gpu/arm/midgard/backend/gpu"
+          AUTO_WIFI_BT_INC=$(find "$PWD/mtk_mod/gen4-mt79xx" "$PWD/mtk_mod/mt66xx" "$PWD/mtk_mod/conninfra" "$PWD/mtk_mod/connfem" "$PWD/mtk_mod/gps" -type d \( -name "include" -o -name "inc" -o -name "chips" -o -name "btif" \) | sed 's/^/-I/' | tr '\n' ' ')
+          VDLKM_INC="-include /tmp/mtk_autoconf.h $DRM_INC $AUTO_WIFI_BT_INC -I$PWD/mtk_mod/common/debug_utility -I$PWD/mtk_mod/gen4-mt79xx/include/nic -I$PWD/mtk_mod/gen4-mt79xx/include/mgmt -I$PWD/mtk_mod/gen4-mt79xx/include/nan -I$PWD/mtk_mod/gen4-mt79xx/os -I$MALI_DIR/drivers/gpu/arm/midgard -I$MALI_DIR/drivers/gpu/arm/midgard/include -I$MALI_DIR/drivers/gpu/arm/midgard/backend/gpu"
           for sub in connfem conninfra gps mt66xx gpu/mt6899 gen4-mt79xx; do
             echo "--- vendor_dlkm: mtk_mod/$sub ---"
             make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
