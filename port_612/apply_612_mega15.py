@@ -73,6 +73,8 @@ def merge_chagall_configs():
         "CONFIG_DEVICE_MODULES_USB_XHCI_MTK": "m",
         "CONFIG_MTK_USB_BOOST": "m",
         "CONFIG_DEVICE_MODULES_DMABUF_HEAPS_SYSTEM": "m",
+        "CONFIG_DEVICE_MODULES_DMABUF_HEAPS_PAGE_POOL": "m",
+        "CONFIG_DEVICE_MODULES_DMABUF_HEAPS_DEFERRED_FREE": "m",
         "CONFIG_DEVICE_MODULES_DMABUF_HEAPS_REFILL": "m",
         "CONFIG_DEVICE_MODULES_DIO_DMABUF_MAPPER": "m",
         "CONFIG_DMABUF_HEAPS_DEBUG": "m",
@@ -248,6 +250,11 @@ def fix_specific_sources():
         s = s.replace("(unsigned long)_text", "(unsigned long)kimage_vaddr")
         return s
     patch_file(os.path.join(MTK_DEV, "drivers/misc/mediatek/aee/mrdump/mrdump_arm64.c"), patch_mrdump_arm64)
+    def patch_mrdump_panic(s):
+        if "extern u64 kimage_vaddr;" not in s:
+            s = s.replace("static inline void show_kaslr(void)", "extern u64 kimage_vaddr;\nstatic inline void show_kaslr(void)", 1)
+        return s.replace("kaslr_offset()", "(kimage_vaddr - KIMAGE_VADDR)")
+    patch_file(os.path.join(MTK_DEV, "drivers/misc/mediatek/aee/mrdump/mrdump_panic.c"), patch_mrdump_panic)
     patch_file(
         os.path.join(MTK_DEV, "drivers/misc/mediatek/aee/mrdump/mrdump_helper.c"),
         lambda s: s.replace(
