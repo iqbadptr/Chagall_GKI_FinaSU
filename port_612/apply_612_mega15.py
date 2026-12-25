@@ -234,6 +234,12 @@ def fix_specific_sources():
         )
     )
 
+    # 0b2. ufs-mediatek-dbg.c: needs <linux/vmalloc.h> for vfree()
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/ufs/ufs-mediatek-dbg.c"),
+        lambda s: "#include <linux/vmalloc.h>\n" + s if "<linux/vmalloc.h>" not in s else s
+    )
+
     # 0c. mtk_heap_debug.c: stub removed dma_buf_get_each in Linux 6.12
     patch_file(
         os.path.join(MTK_DEV, "drivers/dma-buf/heaps/mtk_heap_debug.c"),
@@ -320,6 +326,14 @@ def fix_specific_sources():
             os.path.join(MTK_DEV, "drivers/thermal/mediatek", tf),
             lambda s: '#include "thermal_core.h"\n' + s if '"thermal_core.h"' not in s else s
         )
+    # Linux 6.12 thermal_zone_device.ops is struct value, not pointer
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/thermal/mediatek/vtskin_temp.c"),
+        lambda s: s.replace("!tz->ops || !tz->ops->get_temp", "!tz->ops.get_temp")
+                   .replace("tz->ops && tz->ops->get_temp", "tz->ops.get_temp")
+                   .replace("tz->ops->get_temp", "tz->ops.get_temp")
+                   .replace("tz->ops->", "tz->ops.")
+    )
     patch_file(
         os.path.join(MTK_DEV, "drivers/thermal/mediatek/soc_temp_lvts.c"),
         lambda s: s.replace(
@@ -418,16 +432,29 @@ enum cpu_util_type {
 
     def patch_rt(s):
         s = s.replace("task_rq(current)->rt.rt_time", "0ULL")
-        # Linux 6.12 cpupri_find_fitness(cp, rq, p, lowest_mask, fitness_fn)
+        # Linux 6.12 cpupri_find_fitness(cp, p, lowest_mask, fitness_fn, ...) - auto-detect 5th param type from cpupri.h
+        cpupri_h = os.path.join(K612, "kernel/sched/cpupri.h")
+        fifth = "0"
+        if os.path.exists(cpupri_h):
+            ct = open(cpupri_h).read()
+            m = re.search(r"int cpupri_find_fitness\(([^)]+)\)", ct, re.S)
+            if m and "*" in m.group(1).split(",")[-1]:
+                fifth = "NULL"
         s = re.sub(
             r"cpupri_find_fitness\(\s*&task_rq\(p\)->rd->cpupri,\s*p,\s*lowest_mask,\s*rt_task_fits_cpu\s*\)",
-            "cpupri_find_fitness(&task_rq(p)->rd->cpupri, task_rq(p), p, lowest_mask, rt_task_fits_cpu)",
+            f"cpupri_find_fitness(&task_rq(p)->rd->cpupri, p, lowest_mask, rt_task_fits_cpu, {fifth})",
             s, flags=re.S
         )
         s = s.replace("if (trace_sched_find_lowest_rq_enabled())", "if (0)")
         s = re.sub(r"trace_sched_find_lowest_rq\([^;]+\);", "/* removed in 6.12 */", s)
         return s
     patch_file(os.path.join(MTK_DEV, "drivers/misc/mediatek/sched/eas/rt.c"), patch_rt)
+
+    # Linux 6.12 task_struct->thread_group renamed to thread_node (eas/vip.c)
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/misc/mediatek/sched/eas/vip.c"),
+        lambda s: s.replace("thread_group", "thread_node")
+    )
 
     vh_sched = os.path.join(K612, "include/trace/hooks/sched.h")
     vh_txt = open(vh_sched).read() if os.path.exists(vh_sched) else ""
