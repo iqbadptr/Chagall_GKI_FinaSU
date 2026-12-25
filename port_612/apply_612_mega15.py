@@ -11,6 +11,7 @@ ROOT = os.getcwd()
 MTK_DEV = os.path.join(ROOT, "mtk_dev_mod")
 MTK_MOD = os.path.join(ROOT, "mtk_mod")
 MTKCAM = os.path.join(ROOT, "mtkcam_mod")
+MTK_WIFI = os.path.join(ROOT, "mtk_wifi_612")
 XDASH = os.path.join(ROOT, "xiaomi_dash")
 K612 = os.path.join(ROOT, "kernel_612")
 
@@ -28,7 +29,7 @@ def patch_file(path, fn):
 
 def fix_srctree_src_globally():
     count = 0
-    for base in [MTK_DEV, MTK_MOD, MTKCAM, XDASH]:
+    for base in [MTK_DEV, MTK_MOD, MTKCAM, MTK_WIFI, XDASH]:
         if not os.path.isdir(base):
             continue
         for dirpath, _, filenames in os.walk(base):
@@ -77,6 +78,15 @@ def merge_chagall_configs():
         "CONFIG_DMABUF_HEAPS_DEBUG": "m",
         "CONFIG_MTK_DMABUF_HEAPS_RESERVE_POOL": "n",
         "CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM": "m",
+        "CONFIG_MTK_PROT_MEM_SSHEAP_V2": "y",
+        "CONFIG_MTK_COMBO": "m",
+        "CONFIG_MTK_GPS_SUPPORT": "y",
+        "CONFIG_MTK_USB_U_ETHER": "m",
+        "CONFIG_MTK_USB_F_RNDIS": "m",
+        "CONFIG_INPUT_AW_HAPTIC": "m",
+        "CONFIG_AAC_VIBRATOR": "m",
+        "CONFIG_AWINIC_AW8693x_HAPTIC": "m",
+        "CONFIG_INPUT_FS3002_HAPTIC": "m",
         "CONFIG_ARM_FFA_TRANSPORT": "m",
         "CONFIG_ARM_FFA_SMCCC": "y",
         "CONFIG_MTK_GZ_TZ_SYSTEM": "m",
@@ -234,10 +244,14 @@ def fix_specific_sources():
         )
     )
 
-    # 0b2. ufs-mediatek-dbg.c: needs <linux/vmalloc.h> for vfree()
+    # 0b2. ufs-mediatek-dbg.c & ufs-mediatek-btag.c (Linux 6.12 mcq_enabled + vmalloc.h)
     patch_file(
         os.path.join(MTK_DEV, "drivers/ufs/ufs-mediatek-dbg.c"),
         lambda s: "#include <linux/vmalloc.h>\n" + s if "<linux/vmalloc.h>" not in s else s
+    )
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/ufs/ufs-mediatek-btag.c"),
+        lambda s: s.replace("is_mcq_enabled(hba)", "(hba)->mcq_enabled")
     )
 
     # 0c. mtk_heap_debug.c: stub removed dma_buf_get_each in Linux 6.12
@@ -281,8 +295,11 @@ def fix_specific_sources():
     for rel in [
         "drivers/misc/mediatek/nfc/nxp-i2c/Makefile",
         "drivers/misc/mediatek/trusted_mem/Makefile",
+        "drivers/misc/mediatek/connectivity/Makefile",
     ]:
         patch_file(os.path.join(MTK_DEV, rel), lambda s: s.replace("-Werror", ""))
+    if os.path.isdir(MTK_WIFI):
+        patch_file(os.path.join(MTK_WIFI, "connectivity/wlan/core/gen4m/Kbuild.main"), lambda s: s.replace("-Werror", ""))
 
     # 4. usb_boost/Makefile: skip legacy musb_boost.o
     patch_file(
@@ -334,12 +351,7 @@ def fix_specific_sources():
                    .replace("tzd->ops->", "tzd->ops.")
     )
 
-    # Ensure mi_get_primary_dsi_display is exported for panel_p12a_36 & panel_p12a_42
-    mi_dsi_disp = os.path.join(MTK_DEV, "drivers/gpu/drm/mediatek/mediatek_v2/mi_disp/mi_dsi_display.c")
-    if os.path.exists(mi_dsi_disp):
-        txt_md = open(mi_dsi_disp, errors="ignore").read()
-        if "EXPORT_SYMBOL(mi_get_primary_dsi_display)" not in txt_md and "EXPORT_SYMBOL_GPL(mi_get_primary_dsi_display)" not in txt_md:
-            patch_file(mi_dsi_disp, lambda s: s + "\nEXPORT_SYMBOL(mi_get_primary_dsi_display);\n")
+    # mi_get_primary_dsi_display is already defined & exported in mi_disp/mi_disp_lhbm.c (enabled via CONFIG_MI_DISP_LHBM=y)
     patch_file(
         os.path.join(MTK_DEV, "drivers/thermal/mediatek/soc_temp_lvts.c"),
         lambda s: s.replace(
@@ -438,17 +450,10 @@ enum cpu_util_type {
 
     def patch_rt(s):
         s = s.replace("task_rq(current)->rt.rt_time", "0ULL")
-        # Linux 6.12 cpupri_find_fitness(cp, p, lowest_mask, fitness_fn, ...) - auto-detect 5th param type from cpupri.h
-        cpupri_h = os.path.join(K612, "kernel/sched/cpupri.h")
-        fifth = "0"
-        if os.path.exists(cpupri_h):
-            ct = open(cpupri_h).read()
-            m = re.search(r"int cpupri_find_fitness\(([^)]+)\)", ct, re.S)
-            if m and "*" in m.group(1).split(",")[-1]:
-                fifth = "NULL"
+        # Linux 6.12 proxy-exec cpupri_find_fitness(cp, sched_ctx, exec_ctx, lowest_mask, fitness_fn)
         s = re.sub(
             r"cpupri_find_fitness\(\s*&task_rq\(p\)->rd->cpupri,\s*p,\s*lowest_mask,\s*rt_task_fits_cpu\s*\)",
-            f"cpupri_find_fitness(&task_rq(p)->rd->cpupri, p, lowest_mask, rt_task_fits_cpu, {fifth})",
+            "cpupri_find_fitness(&task_rq(p)->rd->cpupri, p, p, lowest_mask, rt_task_fits_cpu)",
             s, flags=re.S
         )
         s = s.replace("if (trace_sched_find_lowest_rq_enabled())", "if (0)")
@@ -456,10 +461,14 @@ enum cpu_util_type {
         return s
     patch_file(os.path.join(MTK_DEV, "drivers/misc/mediatek/sched/eas/rt.c"), patch_rt)
 
-    # Linux 6.12 task_struct->thread_group renamed to thread_node (eas/vip.c)
+    # Linux 6.12 task_struct->thread_group -> thread_node + removed android_rvh_check_preempt_wakeup (eas/vip.c)
     patch_file(
         os.path.join(MTK_DEV, "drivers/misc/mediatek/sched/eas/vip.c"),
-        lambda s: s.replace("thread_group", "thread_node")
+        lambda s: re.sub(
+            r"ret\s*=\s*register_trace_android_rvh_check_preempt_wakeup\([^;]+;",
+            "ret = 0; /* removed in 6.12 */",
+            s.replace("thread_group", "thread_node")
+        )
     )
 
     vh_sched = os.path.join(K612, "include/trace/hooks/sched.h")
