@@ -1523,6 +1523,64 @@ PYEOF
 done
 
 # ==============================================================================
+# 7B. Fix FinaSU v2.2.0 feature/path_hide.c compat with SUSFS v2.4.0
+#     - SUSFS v2.4.0 defines 1-arg susfs_is_inode_sus_path(struct inode *inode)
+#       and does NOT define susfs_is_fuse_dirent_sus_path(sb, ino)
+#     - Prevents BOTH ld.lld undefined symbol AND 6.6 ABI mismatch crash!
+# ==============================================================================
+SUSFS_C="$COMMON_DIR/fs/susfs.c"
+if [ -f "$SUSFS_C" ]; then
+  for phc in "$COMMON_DIR/drivers/kernelsu/feature/path_hide.c" "$KERNEL_ROOT/KernelSU/kernel/feature/path_hide.c"; do
+    if [ -f "$phc" ]; then
+      python3 - "$phc" "$SUSFS_C" << 'PYEOF'
+import sys
+phc_path, susfs_path = sys.argv[1], sys.argv[2]
+txt = open(phc_path, encoding="utf-8").read()
+susfs = open(susfs_path, encoding="utf-8").read()
+
+has_fuse_fn = "susfs_is_fuse_dirent_sus_path(" in susfs
+one_arg_inode = "susfs_is_inode_sus_path(struct inode *inode)" in susfs
+changed = False
+
+if not has_fuse_fn and one_arg_inode:
+    old_decls = """#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+extern bool susfs_is_fuse_dirent_sus_path(struct super_block *sb, u64 ino);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+extern bool susfs_is_inode_sus_path(struct mnt_idmap *idmap, struct inode *inode);
+#else
+extern bool susfs_is_inode_sus_path(struct inode *inode);
+#endif
+#endif"""
+    new_decls = """#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+extern bool susfs_is_inode_sus_path(struct inode *inode);
+#endif"""
+    if old_decls in txt:
+        txt = txt.replace(old_decls, new_decls, 1)
+        changed = True
+
+    old_body = """    if (!inode)
+        return susfs_is_fuse_dirent_sus_path(sb, ino);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+    hidden = susfs_is_inode_sus_path(file_mnt_idmap(dir), inode);
+#else
+    hidden = susfs_is_inode_sus_path(inode);
+#endif"""
+    new_body = """    if (!inode)
+        return false;
+    hidden = susfs_is_inode_sus_path(inode);"""
+    if old_body in txt:
+        txt = txt.replace(old_body, new_body, 1)
+        changed = True
+
+    if changed:
+        open(phc_path, "w", encoding="utf-8").write(txt)
+        print(f"FinaSU v2.2.0 fix: aligned SUSFS v2.4.0 1-arg susfs_is_inode_sus_path in {phc_path}")
+PYEOF
+    fi
+  done
+fi
+
+# ==============================================================================
 # 8. Skip MediaTek mkp.ko init on 6.6.120+ GKI (Fixes Camera & VCodec freeze!)
 # ==============================================================================
 MOD_MAIN="$COMMON_DIR/kernel/module/main.c"
