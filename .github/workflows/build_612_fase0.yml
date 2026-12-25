@@ -268,7 +268,7 @@ jobs:
               CONFIG_DEVICE_MODULES_MTK_SCPSYS_PM_DOMAINS=m \
               CONFIG_DEVICE_MODULES_MTK_DVFSRC=m \
               CONFIG_DEVICE_MODULES_REGULATOR_MTK_DVFSRC=m \
-              ccflags-y="$BASE_INC" -j"$(nproc)" modules 2>&1 | tee -a sweep_soc.log || true
+              ccflags-y="$BASE_INC -DCONFIG_DEVICE_MODULES_MTK_IOMMU_MODULE=1" -j"$(nproc)" modules 2>&1 | tee -a sweep_soc.log || true
           done
 
           echo "=== [4] Xiaomi Touch (xiaomi_touch_chagall + nt38771_touch_chagall) + Thermal ==="
@@ -314,9 +314,11 @@ jobs:
           # Linux 6.12 fixes for mediatek_v2 & vendor_boot: __assign_str 1-arg, t_condition_wq enabled, dma_set_max_seg_size returns void, iommu_fault_event -> iopf_fault, pwm/cqhci/hangdet
           grep -rl "__assign_str(" "$PWD/mtk_dev_mod/" | xargs -r sed -i -E 's/__assign_str\(([a-zA-Z0-9_]+),[[:space:]]*[^)]+\)/__assign_str(\1)/g'
           sed -i 's/static void cqhci_set_tran_desc(/void cqhci_set_tran_desc(/g' "$PWD/mtk_dev_mod/drivers/mmc/host/cqhci-core.c" 2>/dev/null || true
-          sed -i 's/cfs_rq->exec_clock/0/g' "$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/hangdet/sched_debug.c" 2>/dev/null || true
-          sed -i 's/\*per_cpu_ptr(desc->kstat_irqs, cpu)/per_cpu_ptr(desc->kstat_irqs, cpu)->cnt/g' "$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/hangdet/hangdet.c" 2>/dev/null || true
-          sed -i 's/dev_\(err\|warn\|info\|dbg\)(chip->dev,/dev_\1(\&chip->dev,/g' "$PWD/mtk_dev_mod/drivers/pwm/pwm-mtk-disp.c" 2>/dev/null || true
+          sed -i 's/cfs_rq->exec_clock/0/g; s/PU(rt_nr_migratory);/\/\* PU(rt_nr_migratory); \*\//g' "$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/hangdet/sched_debug.c" 2>/dev/null || true
+          sed -i 's/\*per_cpu_ptr(desc->kstat_irqs, \([^)]*\))/per_cpu_ptr(desc->kstat_irqs, \1)->cnt/g' "$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/hangdet/hangdet.c" 2>/dev/null || true
+          sed -i 's/mdp->chip\.dev,/\&mdp->chip.dev,/g' "$PWD/mtk_dev_mod/drivers/pwm/pwm-mtk-disp.c" 2>/dev/null || true
+          sed -i 's/test_bit(QUEUE_FLAG_WC, &mq->queue->queue_flags)/(mq->queue->limits.features \& BLK_FEAT_WRITE_CACHE)/g' "$PWD/mtk_dev_mod/drivers/mmc/host/mtk-mmc.c" 2>/dev/null || true
+          sed -i 's/get_file_rcu(file)/get_file_rcu(\&file)/g' "$PWD/mtk_dev_mod/drivers/dma-buf/heaps/mtk_heap_debug.c" 2>/dev/null || true
           sed -i '30,36s/#if 0/#if 1/' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.h"
           sed -i 's/ret = dma_set_max_seg_size(/dma_set_max_seg_size(/g' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_drv.c" "$PWD/mtk_dev_mod/drivers/iommu/mtk_iommu.c"
           sed -i 's/struct iommu_fault_event/struct iopf_fault/g' "$PWD/mtk_dev_mod/drivers/iommu/arm/arm-smmu-v3/mtk-smmu-v3.h"
