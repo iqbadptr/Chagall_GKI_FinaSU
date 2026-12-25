@@ -107,26 +107,37 @@ jobs:
         uses: actions/cache@v4
         with:
           path: kernel_612/out
-          key: chagall-612-out-susfs-v2
+          key: chagall-612-out-susfs-v3
 
       - name: Configure & build Image.lz4 + modules (Fase-0)
         if: steps.cache-kout.outputs.cache-hit != 'true'
         working-directory: kernel_612
         run: |
           export PATH="$HOME/toolchain/bin:$PATH"
+          # Ensure DRM_DISPLAY_HELPER (DP/HDMI) & DRM_GEM_DMA_HELPER are built-in to Image.lz4 for mediatek_drm.ko!
+          python3 -c '
+          p = "drivers/gpu/drm/Kconfig"
+          s = open(p).read()
+          marker = "\tselect DRM_PANEL_ORIENTATION_QUIRKS\n"
+          add = marker + "\tselect DRM_DISPLAY_HELPER\n\tselect DRM_DISPLAY_DP_HELPER\n\tselect DRM_DISPLAY_HDMI_HELPER\n\tselect DRM_GEM_DMA_HELPER\n"
+          if "select DRM_DISPLAY_HELPER" not in s:
+              s = s.replace(marker, add, 1)
+              open(p, "w").write(s)
+          '
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
           ./scripts/config --file out/.config \
             -d DEBUG_INFO_BTF -d DEBUG_INFO_DWARF5 -d DEBUG_INFO_DWARF4 \
             -d MODVERSIONS -d ASM_MODVERSIONS \
-            -m DRM_DISPLAY_HELPER -m DRM_DMA_HELPER -e DRM_KMS_HELPER \
+            -e DRM -e DRM_KMS_HELPER -e DRM_DISPLAY_HELPER -e DRM_DISPLAY_DP_HELPER -e DRM_DISPLAY_HDMI_HELPER -e DRM_GEM_DMA_HELPER \
             -e IIO -e IIO_BUFFER -m IIO_KFIFO_BUF -m IIO_TRIGGERED_BUFFER \
             -m CFG80211 -e CFG80211_WEXT -m MAC80211 \
             -m MTD -m MTD_BLKDEVS -m MTD_BLOCK -m MTD_OOPS -m MTD_BLOCK2MTD -m MTD_OF_PARTS -m MTD_GEN_PROBE \
-            -m ARM_DSU_PMU -e POWER_RESET -m REBOOT_MODE -m SYSCON_REBOOT_MODE \
+            -m ARM_DSU_PMU -e POWER_RESET -e MFD_SYSCON -m REBOOT_MODE -m SYSCON_REBOOT_MODE \
             -m THERMAL_GENERIC_ADC -m TLS \
             -m ZSMALLOC -m ZRAM -e ZRAM_WRITEBACK -e ZRAM_MULTI_COMP \
             -e ZRAM_BACKEND_ZSTD -e ZRAM_BACKEND_LZ4 -e ZRAM_BACKEND_LZO
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          grep -E "CONFIG_DRM_DISPLAY|CONFIG_DRM_GEM_DMA|CONFIG_REBOOT_MODE|CONFIG_THERMAL_GENERIC_ADC" out/.config || true
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j"$(nproc)" Image.lz4 modules
           ls -lh out/arch/arm64/boot/Image.lz4
 
@@ -254,7 +265,7 @@ jobs:
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/ufs" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
             CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=m CONFIG_SCSI_UFS_MEDIATEK_DBG=m \
-            ccflags-y="-include /tmp/mtk_autoconf.h $BASE_INC -I$PWD/kernel_612/kernel -I$PWD/mtk_dev_mod/drivers/misc/mediatek/power_throttling -DCONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK_MODULE=1 -DCONFIG_SCSI_UFS_MEDIATEK_DBG_MODULE=1" \
+            ccflags-y="-include /tmp/mtk_autoconf.h $BASE_INC -I$PWD/kernel_612/kernel -I$PWD/kernel_612/drivers/devfreq -I$PWD/mtk_dev_mod/drivers/misc/mediatek/power_throttling -DCONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK_MODULE=1 -DCONFIG_SCSI_UFS_MEDIATEK_DBG_MODULE=1" \
             -j"$(nproc)" modules 2>&1 | tee sweep_ufs.log || true
 
           echo "=== [2] Watchdog + Clocksource + Mailbox + NVMEM ==="
@@ -352,17 +363,18 @@ jobs:
           sed -i '30,36s/#if 0/#if 1/' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.h"
           sed -i 's/ret = dma_set_max_seg_size(/dma_set_max_seg_size(/g' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_drv.c" "$PWD/mtk_dev_mod/drivers/iommu/mtk_iommu.c"
           sed -i 's/struct iommu_fault_event/struct iopf_fault/g' "$PWD/mtk_dev_mod/drivers/iommu/arm/arm-smmu-v3/mtk-smmu-v3.h"
-          DRM_INC="-include linux/vmalloc.h -include linux/of.h -include linux/of_device.h -include linux/of_platform.h -include linux/platform_device.h -include linux/circ_buf.h -I$PWD/mtk_dev_mod/include/soc/mediatek -I$PWD/kernel_612/drivers/rpmsg -I$PWD/kernel_612/fs/fuse -I$PWD/mtk_dev_mod/drivers/misc/mediatek/dcm/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/dcm -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mcupm -I$PWD/mtk_dev_mod/drivers/gpu/mediatek/gpueb -I$PWD/mtk_dev_mod/sound/soc/mediatek/common -I$PWD/mtk_dev_mod/drivers/misc/mediatek/sspm/v3 -I$PWD/mtk_dev_mod/drivers/gpu/mediatek/gpufreq -I$PWD/mtk_dev_mod/drivers/misc/mediatek/cache-auditor/cpuqos_v3 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/performance/perf_ioctl -I$PWD/mtk_dev_mod/drivers/misc/mediatek/usb/usb_xhci -I$PWD/mtk_dev_mod/drivers/power/supply -I$PWD/mtk_dev_mod/drivers/soc/mediatek/mmdvfs -I$PWD/mtk_dev_mod/drivers/interconnect/mediatek -I$PWD/mtk_dev_mod/drivers/char/rpmb -I$PWD/mtk_dev_mod/drivers/misc/mediatek/trusted_mem/ssmr -I$PWD/mtk_dev_mod/drivers/misc/mediatek/trusted_mem/ssheap -I$PWD/mtk_dev_mod/drivers/misc/mediatek/pmsr/v3 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/monitor_hang -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mdp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mme -I$PWD/kernel_612/drivers/soc/mediatek -I$PWD/kernel_612/drivers/mmc/host -I$PWD/kernel_612/drivers/clocksource -I$PWD/mtk_dev_mod/drivers/clocksource -I$PWD/mtk_dev_mod/drivers/misc/mediatek/memory-ssmr -I$PWD/mtk_dev_mod/drivers/misc/mediatek/geniezone/public -I$PWD/mtk_dev_mod/drivers/misc/mediatek/sda/include -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/dpc/dpc_v1 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mme/src -I$PWD/mtk_dev_mod/drivers/misc/mediatek/apmcupm/include -I$PWD/kernel_612/drivers/usb/host -I$PWD/kernel_612/drivers/usb/musb -I$PWD/kernel_612/drivers/usb/gadget/function -I$PWD/kernel_612/sound/usb -I$PWD/kernel_612/drivers/tty/serial/8250 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/blocktag -I$PWD/mtk_dev_mod/drivers/misc/mediatek/typec/tcpc/inc -I$PWD/mtk_dev_mod/drivers/misc/mediatek/hw_sem -I$PWD/mtk_dev_mod/drivers/i3c/master -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mme/inc -DMIDR_CORTEX_CHABERTON=0x410fd870 -DMIDR_CORTEX_BLACKHAWK=0x410fd850 -DCONFIG_ARM_FFA_SMCCC=1 -DCONFIG_MAX_NR_CPUS=8 -DCMDQ_SECURE_MTEE_SUPPORT=1 -DCMDQ_SECURE_SUPPORT=1 -I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include/mt-plat -I$PWD/mtk_dev_mod/drivers/ufs -I$PWD/mtk_dev_mod/drivers/mmc/host -I$PWD/mtk_dev_mod/drivers/hwspinlock -I$PWD/mtk_dev_mod/drivers/misc/mediatek/ssc -I$PWD/mtk_dev_mod/drivers/misc/mediatek/adsp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mkp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/mrdump -I$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/hangdet -I$PWD/mtk_dev_mod/drivers/misc/mediatek/trusted_mem -I$PWD/kernel_612/drivers/firmware/arm_scmi -I$PWD/mtk_dev_mod/drivers/memory/mediatek -I$PWD/mtk_dev_mod/drivers/misc/mediatek/smi -I$PWD/mtk_dev_mod/drivers/misc/mediatek/typec/tcpc -I$PWD/kernel_612/drivers/usb/typec -I$PWD/mtk_dev_mod/drivers/usb/mtu3 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/ssc/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/swpm/modules/debug/v6899 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/swpm/modules/debug/v6899/subsys -I$PWD/mtk_dev_mod/drivers/misc/mediatek/sda -I$PWD/mtk_dev_mod/drivers/misc/mediatek/vcp/rv -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mmdebug -I$PWD/kernel_612/drivers/dma -I$PWD/kernel_612/drivers/mmc/core -I$PWD/kernel_612/kernel -I$PWD/kernel_612 -I$PWD/kernel_612/arch/arm64/include/asm -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mtk-interconnect -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mmp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/spi_slave_drv -I$PWD/mtk_dev_mod/drivers/misc/mediatek/slbc -I$PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox -I$PWD/mtk_dev_mod/drivers/misc/mediatek/vcp/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mminfra -I$PWD/mtk_dev_mod/drivers/misc/mediatek/power_throttling -I$PWD/mtk_dev_mod/drivers/misc/mediatek/sspm/v1 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/swpm/modules/debug/v1 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/swpm/modules/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/adsp/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/qos -I$PWD/mtk_dev_mod/drivers/misc/mediatek/lpm -I$PWD/mtk_dev_mod/drivers/misc/mediatek/lpm/modules/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/lpm/modules/debug/v1 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/lpm/modules/debug/v1/cpc -I$PWD/mtk_dev_mod/drivers/thermal/mediatek -I$PWD/kernel_612/drivers/thermal -I$PWD/kernel_612/drivers/regulator -I$PWD/mtk_dev_mod/drivers/clk/mediatek -I$PWD/mtk_dev_mod/drivers/misc/mediatek/clkbuf/src -I$PWD/mtk_dev_mod/drivers/misc/mediatek/scp/include -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml -I$PWD/mtk_dev_mod/drivers/misc/mediatek/iommu -I$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/aed -I$PWD/mtk_dev_mod/drivers/dma-buf/heaps -I$PWD/mtk_dev_mod/drivers/iommu/arm/arm-smmu-v3 -I$PWD/kernel_612/drivers/gpu/drm -I$PWD/mtk_dev_mod/drivers/iommu -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/dpc -I$PWD/mtk_dev_mod/drivers/soc/mediatek -I$PWD/mtk_dev_mod/drivers/misc/mediatek/tinysys_scmi -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mmdvfs -I$PWD/mtk_dev_mod/drivers/spi -DCONFIG_DEVICE_MODULES_DRM_MEDIATEK=1 -DCONFIG_DEVICE_MODULES_DRM_MEDIATEK_V2_MODULE=1 -DCONFIG_DEVICE_MODULES_MTK_SMI=1 -DCONFIG_MTK_CMDQ_MBOX_EXT=1 -DCONFIG_MMPROFILE=1 -DCONFIG_MTK_SLBC=1 -DCONFIG_MTK_DRAM_LOG_STORE_SIZE=0x100 -DDRM_UNLOCKED=0 -Wno-error -Wno-error=return-type -Wno-error=incompatible-function-pointer-types"
+          DRM_INC="-include linux/vmalloc.h -include linux/of.h -include linux/of_device.h -include linux/of_platform.h -include linux/platform_device.h -include linux/circ_buf.h -I$PWD/mtk_dev_mod/include/soc/mediatek -I$PWD/kernel_612/drivers/rpmsg -I$PWD/kernel_612/fs/fuse -I$PWD/mtk_dev_mod/drivers/leds -I$PWD/mtk_dev_mod/drivers/misc/mediatek/task_turbo -I$PWD/mtk_dev_mod/drivers/misc/mediatek/sched -I$PWD/mtk_dev_mod/drivers/misc/mediatek/usb/usb_offload -I$PWD/mtk_dev_mod/drivers/misc/mediatek/audio_ipi/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/dcm/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/dcm -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mcupm -I$PWD/mtk_dev_mod/drivers/gpu/mediatek/gpueb -I$PWD/mtk_dev_mod/sound/soc/mediatek/common -I$PWD/mtk_dev_mod/drivers/misc/mediatek/sspm/v3 -I$PWD/mtk_dev_mod/drivers/gpu/mediatek/gpufreq -I$PWD/mtk_dev_mod/drivers/misc/mediatek/cache-auditor/cpuqos_v3 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/performance/perf_ioctl -I$PWD/mtk_dev_mod/drivers/misc/mediatek/usb/usb_xhci -I$PWD/mtk_dev_mod/drivers/power/supply -I$PWD/mtk_dev_mod/drivers/soc/mediatek/mmdvfs -I$PWD/mtk_dev_mod/drivers/interconnect/mediatek -I$PWD/mtk_dev_mod/drivers/char/rpmb -I$PWD/mtk_dev_mod/drivers/misc/mediatek/trusted_mem/ssmr -I$PWD/mtk_dev_mod/drivers/misc/mediatek/trusted_mem/ssheap -I$PWD/mtk_dev_mod/drivers/misc/mediatek/pmsr/v3 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/monitor_hang -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mdp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mme -I$PWD/kernel_612/drivers/soc/mediatek -I$PWD/kernel_612/drivers/mmc/host -I$PWD/kernel_612/drivers/clocksource -I$PWD/mtk_dev_mod/drivers/clocksource -I$PWD/mtk_dev_mod/drivers/misc/mediatek/memory-ssmr -I$PWD/mtk_dev_mod/drivers/misc/mediatek/geniezone/public -I$PWD/mtk_dev_mod/drivers/misc/mediatek/sda/include -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/dpc/dpc_v1 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mme/src -I$PWD/mtk_dev_mod/drivers/misc/mediatek/apmcupm/include -I$PWD/kernel_612/drivers/usb/host -I$PWD/kernel_612/drivers/usb/musb -I$PWD/kernel_612/drivers/usb/gadget/function -I$PWD/kernel_612/sound/usb -I$PWD/kernel_612/drivers/tty/serial/8250 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/blocktag -I$PWD/mtk_dev_mod/drivers/misc/mediatek/typec/tcpc/inc -I$PWD/mtk_dev_mod/drivers/misc/mediatek/hw_sem -I$PWD/mtk_dev_mod/drivers/i3c/master -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mme/inc -DMIDR_CORTEX_CHABERTON=0x410fd870 -DMIDR_CORTEX_BLACKHAWK=0x410fd850 -DCONFIG_ARM_FFA_SMCCC=1 -DCONFIG_MAX_NR_CPUS=8 -DCMDQ_SECURE_MTEE_SUPPORT=1 -DCMDQ_SECURE_SUPPORT=1 -DNEW_KERNEL_API=1 -I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include/mt-plat -I$PWD/mtk_dev_mod/drivers/ufs -I$PWD/mtk_dev_mod/drivers/mmc/host -I$PWD/mtk_dev_mod/drivers/hwspinlock -I$PWD/mtk_dev_mod/drivers/misc/mediatek/ssc -I$PWD/mtk_dev_mod/drivers/misc/mediatek/adsp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mkp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/mrdump -I$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/hangdet -I$PWD/mtk_dev_mod/drivers/misc/mediatek/trusted_mem -I$PWD/kernel_612/drivers/firmware/arm_scmi -I$PWD/mtk_dev_mod/drivers/memory/mediatek -I$PWD/mtk_dev_mod/drivers/misc/mediatek/smi -I$PWD/mtk_dev_mod/drivers/misc/mediatek/typec/tcpc -I$PWD/kernel_612/drivers/usb/typec -I$PWD/mtk_dev_mod/drivers/usb/mtu3 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/ssc/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/swpm/modules/debug/v6899 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/swpm/modules/debug/v6899/subsys -I$PWD/mtk_dev_mod/drivers/misc/mediatek/sda -I$PWD/mtk_dev_mod/drivers/misc/mediatek/vcp/rv -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mmdebug -I$PWD/kernel_612/drivers/dma -I$PWD/kernel_612/drivers/mmc/core -I$PWD/kernel_612/kernel -I$PWD/kernel_612 -I$PWD/kernel_612/arch/arm64/include/asm -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mtk-interconnect -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mmp -I$PWD/mtk_dev_mod/drivers/misc/mediatek/spi_slave_drv -I$PWD/mtk_dev_mod/drivers/misc/mediatek/slbc -I$PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox -I$PWD/mtk_dev_mod/drivers/misc/mediatek/vcp/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mminfra -I$PWD/mtk_dev_mod/drivers/misc/mediatek/power_throttling -I$PWD/mtk_dev_mod/drivers/misc/mediatek/sspm/v1 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/swpm/modules/debug/v1 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/swpm/modules/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/adsp/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/qos -I$PWD/mtk_dev_mod/drivers/misc/mediatek/lpm -I$PWD/mtk_dev_mod/drivers/misc/mediatek/lpm/modules/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/lpm/modules/debug/v1 -I$PWD/mtk_dev_mod/drivers/misc/mediatek/lpm/modules/debug/v1/cpc -I$PWD/mtk_dev_mod/drivers/thermal/mediatek -I$PWD/kernel_612/drivers/thermal -I$PWD/kernel_612/drivers/regulator -I$PWD/mtk_dev_mod/drivers/clk/mediatek -I$PWD/mtk_dev_mod/drivers/misc/mediatek/clkbuf/src -I$PWD/mtk_dev_mod/drivers/misc/mediatek/scp/include -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml -I$PWD/mtk_dev_mod/drivers/misc/mediatek/iommu -I$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/aed -I$PWD/mtk_dev_mod/drivers/dma-buf/heaps -I$PWD/mtk_dev_mod/drivers/iommu/arm/arm-smmu-v3 -I$PWD/kernel_612/drivers/gpu/drm -I$PWD/mtk_dev_mod/drivers/iommu -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/dpc -I$PWD/mtk_dev_mod/drivers/soc/mediatek -I$PWD/mtk_dev_mod/drivers/misc/mediatek/tinysys_scmi -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mmdvfs -I$PWD/mtk_dev_mod/drivers/spi -DCONFIG_DEVICE_MODULES_DRM_MEDIATEK=1 -DCONFIG_DEVICE_MODULES_DRM_MEDIATEK_V2_MODULE=1 -DCONFIG_DEVICE_MODULES_MTK_SMI=1 -DCONFIG_MTK_CMDQ_MBOX_EXT=1 -DCONFIG_MMPROFILE=1 -DCONFIG_MTK_SLBC=1 -DCONFIG_MTK_DRAM_LOG_STORE_SIZE=0x100 -DDRM_UNLOCKED=0 -Wno-error -Wno-error=return-type -Wno-error=incompatible-function-pointer-types"
           echo "--- Building cmdq-ext (drivers/misc/mediatek/cmdq/mailbox) ---"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
             KBUILD_MODPOST_WARN=1 \
             $MTK_ALL_CFGS CONFIG_MTK_CMDQ_MBOX_EXT=m CONFIG_MTK_GZ_TZ_SYSTEM=m \
             ccflags-y="-include /tmp/mtk_autoconf.h $DRM_INC" -j"$(nproc)" modules 2>&1 | tee sweep_cmdq.log || true
-          echo "--- Building mmp (mmprofile) ---"
+          echo "--- Building mmp (mmprofile FULL src/) ---"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/misc/mediatek/mmp" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
-            CONFIG_MMPROFILE=m ccflags-y="-include /tmp/mtk_autoconf.h $DRM_INC" -j"$(nproc)" modules 2>&1 | tee sweep_mmp.log || true
+            CONFIG_MTK_MMPROFILE_SUPPORT=y CONFIG_MMPROFILE=m \
+            ccflags-y="-include /tmp/mtk_autoconf.h $DRM_INC -DCONFIG_MTK_MMPROFILE_SUPPORT=1" -j"$(nproc)" modules 2>&1 | tee sweep_mmp.log || true
           touch "$PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox/Module.symvers" "$PWD/mtk_dev_mod/drivers/misc/mediatek/mmp/Module.symvers" "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/Module.symvers"
           echo "--- Building mml (mtk-mml + mtk-mml-mt6899) ---"
           sed -i 's/of_property_for_each_u32(node, "dbg-reg-offsets", prop, p, value)/of_property_for_each_u32(node, "dbg-reg-offsets", value)/g' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/mtk-mml-sys.c"
@@ -372,7 +384,9 @@ jobs:
             M="$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
             KBUILD_EXTRA_SYMBOLS="$PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox/Module.symvers $PWD/mtk_dev_mod/drivers/misc/mediatek/mmp/Module.symvers" \
             $MTK_ALL_CFGS CONFIG_MTK_MML=m ccflags-y="-include /tmp/mtk_autoconf.h $DRM_INC -I$PWD/mtk_dev_mod/drivers/media/platform/mtk-vcodec" -j"$(nproc)" modules 2>&1 | tee sweep_mml.log || true
-          echo "--- Building mediatek-drm + mtk_disp_sec ---"
+          echo "--- Building mediatek-drm + mi_disp + mtk_disp_sec ---"
+          # Ensure mtk_dsi.h uses mi_dsi_panel.h cleanly with CONFIG_MI_DISP=y
+          sed -i '30,36s/#if 1/#if 0/' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.h" 2>/dev/null || true
           echo "obj-m += mediatek-drm.o" >> "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/Makefile"
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2" \
@@ -380,8 +394,8 @@ jobs:
             KBUILD_EXTRA_SYMBOLS="$PWD/mtk_dev_mod/drivers/mailbox/Module.symvers $PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox/Module.symvers $PWD/mtk_dev_mod/drivers/misc/mediatek/mmp/Module.symvers $PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/Module.symvers" \
             $MTK_ALL_CFGS CONFIG_DEVICE_MODULES_DRM_MEDIATEK=m \
             CONFIG_DEVICE_MODULES_DRM_MEDIATEK_V2=m \
-            CONFIG_DRM_MEDIATEK_V2=m \
-            ccflags-y="-include /tmp/mtk_autoconf.h $DRM_INC" \
+            CONFIG_DRM_MEDIATEK_V2=m CONFIG_MI_DISP=y \
+            ccflags-y="-include /tmp/mtk_autoconf.h $DRM_INC -DCONFIG_MI_DISP=1" \
             -j"$(nproc)" modules 2>&1 | tee sweep_drm.log || true
 
           echo "=== [6] Fase-6+7: FULL CHAGALL (MT6899) ALL vendor_boot + core Directories Mega-Sweep ==="
@@ -423,8 +437,9 @@ jobs:
               make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
                 M="$PWD/mtk_mod/$sub" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
                 $MTK_M_CFGS CONFIG_MALI_CSF_SUPPORT=y CONFIG_MALI_MTK_PROC_FS=y \
+                CONFIG_MALI_REAL_HW=y CONFIG_MALI_NO_MALI=n \
                 CONFIG_MALI_MEMORY_GROUP_MANAGER=y CONFIG_MALI_PROTECTED_MEMORY_ALLOCATOR=y \
-                EXTRA_CFLAGS="$VDLKM_INC -DMALI_USE_CSF=1 -DCONFIG_MALI_CSF_SUPPORT=1" \
+                EXTRA_CFLAGS="$VDLKM_INC -DMALI_USE_CSF=1 -DCONFIG_MALI_CSF_SUPPORT=1 -DCONFIG_MALI_REAL_HW=1 -UCONFIG_MALI_NO_MALI" \
                 -j"$(nproc)" modules 2>&1 | tee -a sweep_vdlkm.log || true
             elif [ "$sub" = "adaptor/build/connac2x" ]; then
               make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
@@ -480,7 +495,7 @@ jobs:
               CONFIG_XIAOMI_LB=m CONFIG_XIAOMI_PERF_HELPER=m CONFIG_XIAOMI_CRASH_MODULE=m CONFIG_XIAOMI_DEBUG_EXT=m \
               CONFIG_XIAOMI_MILLET_CORE=m CONFIG_XIAOMI_MILLET_BINDER=m CONFIG_XIAOMI_MILLET_HS=m CONFIG_XIAOMI_MILLET_PKG=m CONFIG_XIAOMI_MILLET_SIG=m CONFIG_XIAOMI_BINDER_GKI=m \
               CONFIG_MIWILL=m CONFIG_MIWILL_MODE_REDUDANCY=m CONFIG_MI_BINDER_PRIO=m CONFIG_MIHW_POWERSAVE=m \
-              ccflags-y="-DCONFIG_MIEV=1 -I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/misc/xiaomi/miev -I$PWD/xiaomi_dash/drivers/misc/xiaomi/millet -I$PWD/mtk_dev_mod/include -Wno-error" \
+              ccflags-y="-DCONFIG_MIEV=1 -I$PWD/kernel_612/drivers/android -I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/misc/xiaomi/miev -I$PWD/xiaomi_dash/drivers/misc/xiaomi/millet -I$PWD/mtk_dev_mod/include -Wno-error" \
               -j"$(nproc)" modules 2>&1 | tee -a sweep_xiaomi.log || true
           done
 
