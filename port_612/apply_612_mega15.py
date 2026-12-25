@@ -215,7 +215,7 @@ def merge_chagall_configs():
     print(f"[mega16] Generated clash-safe /tmp/mtk_autoconf.h ({len(cfgs)} keys) and /tmp/mtk_cfgs_all.txt ({len(make_args)} make vars)")
 
 def fix_specific_sources():
-    # 0. Global GPIOF_DIR_IN -> GPIOD_IN, asoc_rtd -> snd_soc_, strlcpy -> strscpy across mtk_dev_mod (incl. sound/)
+    # 0. Global GPIOF_DIR_IN -> GPIOD_IN, asoc_rtd -> snd_soc_, strlcpy -> strscpy, MODULE_SOFTDEP whitespace fix across mtk_dev_mod
     g_cnt = 0
     for dirpath, _, filenames in os.walk(MTK_DEV):
         for fn in filenames:
@@ -230,10 +230,53 @@ def fix_specific_sources():
                         s = s.replace("asoc_rtd_to_codec(", "snd_soc_rtd_to_codec(")
                     if "strlcpy(" in s:
                         s = re.sub(r"\bstrlcpy\(", "strscpy(", s)
+                    if "MODULE_SOFTDEP(" in s:
+                        s = re.sub(r'MODULE_SOFTDEP\(\s*"(pre|post):[\s\xa0]*', r'MODULE_SOFTDEP("\1: ', s)
                     return s
                 if patch_file(p, gfix):
                     g_cnt += 1
-    print(f"[mega17] Applied global GPIOD_IN / snd_soc_rtd / strscpy fixes in {g_cnt} files")
+    print(f"[mega21] Applied global GPIOD_IN / snd_soc_rtd / strscpy / MODULE_SOFTDEP fixes in {g_cnt} files")
+
+    # 0a. mrdump Linux 6.12 fixes (Artecxyz af1e1322: kimage_vaddr instead of unexported _text + ULEB128 symbol length)
+    def patch_mrdump_arm64(s):
+        if "extern u64 kimage_vaddr;" not in s:
+            s = s.replace('#include "mrdump_private.h"', '#include "mrdump_private.h"\n\nextern u64 kimage_vaddr;', 1)
+        s = s.replace(
+            "machdesc_p->kimage_vaddr = (unsigned long)_text;\n#endif\n\tmachdesc_p->kimage_offset = kaslr_offset();",
+            "machdesc_p->kimage_vaddr = (unsigned long)kimage_vaddr;\n\tmachdesc_p->kimage_offset = (unsigned long)(kimage_vaddr - KIMAGE_VADDR);\n#else\n\tmachdesc_p->kimage_offset = kaslr_offset();\n#endif"
+        )
+        s = s.replace("(unsigned long)_text", "(unsigned long)kimage_vaddr")
+        return s
+    patch_file(os.path.join(MTK_DEV, "drivers/misc/mediatek/aee/mrdump/mrdump_arm64.c"), patch_mrdump_arm64)
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/misc/mediatek/aee/mrdump/mrdump_helper.c"),
+        lambda s: s.replace(
+            "off += len + 1;",
+            "off++;\n\tif ((len & 0x80) != 0) { len = (len & 0x7F) | (*data << 7); data++; off++; }\n\toff += len;"
+        )
+    )
+
+    # 0a2. timer-mediatek.c: guard sched_clock_register() with #ifndef MODULE (Artecxyz fix for UNRESOLVED sched_clock_register)
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/clocksource/timer-mediatek.c"),
+        lambda s: s.replace(
+            "sched_clock_register(mtk_gpt_read_sched_clock, 32, timer_of_rate(&to));",
+            "#ifndef MODULE\n\tsched_clock_register(mtk_gpt_read_sched_clock, 32, timer_of_rate(&to));\n#endif"
+        ) if "#ifndef MODULE\n\tsched_clock_register" not in s else s
+    )
+
+    # 0a3. mtk_sec_heap.c: Linux 6.12 MAX_ORDER -> MAX_PAGE_ORDER
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/dma-buf/heaps/mtk_sec_heap.c"),
+        lambda s: re.sub(r"\bMAX_ORDER\b", "MAX_PAGE_ORDER", s)
+    )
+
+    # 0a4. mtk_wifi_612 (wlan_drv_gen4m_6899): disable MDDP v1 struct unsupported by Chagall mddp_export.h
+    if os.path.isdir(MTK_WIFI):
+        patch_file(
+            os.path.join(MTK_WIFI, "connectivity/wlan/core/gen4m/mgmt/mddp.c"),
+            lambda s: s.replace("#if (MDDP_SUPPORT_NOTIFY_INFO_V1 == 1)", "#if 0 /* Chagall mddp_export.h */")
+        )
 
     # 0b. mtk-smi-dbg.c L1280: Linux 6.12 3-arg of_property_for_each_u32
     patch_file(
@@ -438,11 +481,8 @@ enum cpu_util_type {
     )
     def patch_fair(s):
         s = re.sub(r"static inline struct task_group \*css_tg\([^)]*\)\s*\{[^}]*\}", "", s)
-        s = s.replace("static void attach_task(", "static void mtk_attach_task(")
-        s = s.replace("static void attach_one_task(", "static void mtk_attach_one_task(")
-        s = s.replace("\tattach_task(rq, p);", "\tmtk_attach_task(rq, p);")
-        s = s.replace("attach_one_task(", "mtk_attach_one_task(")
-        # Ensure mtk_attach_one_task is declared if referenced after #endif or out of scope
+        s = re.sub(r"\battach_task\(", "mtk_attach_task(", s)
+        s = re.sub(r"\battach_one_task\(", "mtk_attach_one_task(", s)
         if "static void mtk_attach_one_task(struct rq *rq, struct task_struct *p);" not in s:
             s = re.sub(r"(#include \"common\.h\")", r"\1\nstatic void mtk_attach_one_task(struct rq *rq, struct task_struct *p);", s, count=1)
         return s

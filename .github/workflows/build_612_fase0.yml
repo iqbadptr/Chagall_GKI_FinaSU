@@ -107,39 +107,30 @@ jobs:
         uses: actions/cache@v4
         with:
           path: kernel_612/out
-          key: chagall-612-out-susfs-v4
+          key: chagall-612-out-susfs-v5
 
       - name: Configure & build Image.lz4 + modules (Fase-0)
         if: steps.cache-kout.outputs.cache-hit != 'true'
         working-directory: kernel_612
         run: |
           export PATH="$HOME/toolchain/bin:$PATH"
-          # Ensure DRM_DISPLAY_HELPER (DP/HDMI) & DRM_GEM_DMA_HELPER are built-in to Image.lz4 for mediatek_drm.ko!
-          python3 -c '
-          p = "drivers/gpu/drm/Kconfig"
-          s = open(p).read()
-          marker = "\tselect DRM_PANEL_ORIENTATION_QUIRKS\n"
-          add = marker + "\t# CHAGALL_DRM_HELPERS\n\tselect DRM_DISPLAY_HELPER\n\tselect DRM_DISPLAY_DP_HELPER\n\tselect DRM_DISPLAY_HDMI_HELPER\n\tselect DRM_GEM_DMA_HELPER\n"
-          if "CHAGALL_DRM_HELPERS" not in s:
-              assert marker in s, "marker not found in drivers/gpu/drm/Kconfig"
-              s = s.replace(marker, add, 1)
-              open(p, "w").write(s)
-              print("Patched drivers/gpu/drm/Kconfig with CHAGALL_DRM_HELPERS!")
-          '
+          python3 "$GITHUB_WORKSPACE/port_612/patch_kernel_612_boot.py"
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
           ./scripts/config --file out/.config \
             -d DEBUG_INFO_BTF -d DEBUG_INFO_DWARF5 -d DEBUG_INFO_DWARF4 \
             -d MODVERSIONS -d ASM_MODVERSIONS \
+            -d PANIC_ON_OOPS -d UBSAN_TRAP -d MTD_OOPS \
+            -d SCSI_UFS_MEDIATEK_MCQ -d UFS_MEDIATEK_MCQ \
             -e DRM -e DRM_KMS_HELPER -e DRM_DISPLAY_HELPER -e DRM_DISPLAY_DP_HELPER -e DRM_DISPLAY_HDMI_HELPER -e DRM_GEM_DMA_HELPER \
             -e IIO -e IIO_BUFFER -m IIO_KFIFO_BUF -m IIO_TRIGGERED_BUFFER \
             -m CFG80211 -e CFG80211_WEXT -m MAC80211 \
-            -m MTD -m MTD_BLKDEVS -m MTD_BLOCK -m MTD_OOPS -m MTD_BLOCK2MTD -m MTD_OF_PARTS -m MTD_GEN_PROBE \
+            -m MTD -m MTD_BLKDEVS -m MTD_BLOCK -m MTD_BLOCK2MTD -m MTD_OF_PARTS -m MTD_GEN_PROBE \
             -m ARM_DSU_PMU -e POWER_RESET -e MFD_SYSCON -m REBOOT_MODE -m SYSCON_REBOOT_MODE \
             -m THERMAL_GENERIC_ADC -m TLS \
             -m ZSMALLOC -m ZRAM -e ZRAM_WRITEBACK -e ZRAM_MULTI_COMP \
             -e ZRAM_BACKEND_ZSTD -e ZRAM_BACKEND_LZ4 -e ZRAM_BACKEND_LZO
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
-          grep -E "^CONFIG_(DRM_DISPLAY|DRM_GEM_DMA|REBOOT_MODE|THERMAL_GENERIC_ADC)" out/.config || true
+          grep -E "^CONFIG_(DRM_DISPLAY|DRM_GEM_DMA|REBOOT_MODE|PANIC_ON_OOPS|UBSAN_TRAP|MODVERSIONS)" out/.config || true
           grep -q "^CONFIG_DRM_DISPLAY_HELPER=y" out/.config
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j"$(nproc)" Image.lz4 modules
           ls -lh out/arch/arm64/boot/Image.lz4
@@ -448,7 +439,7 @@ jobs:
           perl -0777 -pi -e 's/#if \(\(CFG_KERNEL_AN13_515 == 1\).*?KERNEL_VERSION\(5, 15, 144\) <= LINUX_VERSION_CODE\)/#if 0/gs' "$PWD/mtk_mod/gen4-mt79xx/os/linux/gl_kal.c" "$PWD/mtk_mod/gen4-mt79xx/os/linux/gl_p2p_kal.c" 2>/dev/null || true
           MALI_DIR="$PWD/mtk_mod/gpu/gpu_mali/mali_avalon/mali-r49p1"
           AUTO_WIFI_BT_INC=$(find "$PWD/mtk_mod/gen4-mt79xx" "$PWD/mtk_mod/mt66xx" "$PWD/mtk_mod/conninfra" "$PWD/mtk_mod/connfem" "$PWD/mtk_mod/gps" "$PWD/mtkcam_mod" -type d -not -path "*/os/none*" \( -name "include" -o -name "inc" -o -name "chips" -o -name "btif" -o -name "common" \) | sed 's/^/-I/' | tr '\n' ' ')
-          VDLKM_INC="-include /tmp/mtk_autoconf.h -include linux/cdev.h -include linux/io.h -I$PWD/mtk_dev_mod/drivers/misc/mediatek/conn_scp/conap_scp -I$PWD/mtk_mod/gen4-mt79xx/os/linux/include $DRM_INC $AUTO_WIFI_BT_INC -I$PWD/mtk_dev_mod/include/soc/mediatek -I$PWD/mtk_dev_mod/drivers/gpu/mediatek/gpufreq -I$PWD/mtk_dev_mod/drivers/gpu/mediatek/gpufreq/v2/include -I$PWD/mtk_dev_mod/drivers/gpu/mediatek/mt-plat -I$PWD/mtk_dev_mod/drivers/gpu/mediatek/ged/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/perf_common -I$PWD/mtk_dev_mod/drivers/misc/mediatek/sched/eas -I$PWD/mtk_dev_mod/drivers/misc/mediatek/pbm -I$PWD/kernel_612/drivers/remoteproc -I$PWD/mtkcam_mod/mtk-hcp/isp8 -I$PWD/mtkcam_mod/mtk-hcp/legacy -I$PWD/mtkcam_mod/mtk-ipesys-me -I$PWD/mtkcam_mod/img_frm_sync -I$PWD/mtk_mod/conninfra/conn_drv/connv2/src -I$PWD/mtk_mod/conninfra/conn_drv/connv3/src -I$PWD/mtk_mod/conninfra/adaptor/coredump -I$PWD/mtk_mod/conninfra/adaptor/connsyslog -I$PWD/mtk_mod/conninfra/conn_drv/connv2/debug_utility/metlog -I$PWD/mtk_dev_mod/drivers/misc/mediatek/connectivity/common -I$PWD/mtk_mod/conninfra/conn_drv/connv3/debug_utility -I$PWD/mtk_mod/conninfra/conn_drv/connv2/debug_utility/connsyslog -I$PWD/mtk_mod/conninfra/conn_drv/connv2/debug_utility/coredump -I$PWD/mtk_mod/common -I$PWD/mtk_mod/common/debug_utility -I$PWD/mtk_mod/conninfra/conn_drv/connv2/debug_utility -I$PWD/mtk_dev_mod/drivers/misc/mediatek/audio_ipi/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/btif/common/inc -I$PWD/mtk_dev_mod/drivers/soc/mediatek/mmdvfs -I$PWD/mtkcam_mod/imgsys/imgsys/isp8 -I$PWD/mtkcam_mod/imgsys/imgsys/cmdq/isp8 -I$PWD/mtk_dev_mod/sound/soc/mediatek/audio_dsp -I$PWD/mtk_mod/gen4-mt79xx/include/nic -I$PWD/mtk_mod/gen4-mt79xx/include/mgmt -I$PWD/mtk_mod/gen4-mt79xx/include/nan -I$PWD/mtk_mod/gen4-mt79xx/os -I$MALI_DIR/drivers/gpu/arm/midgard -I$MALI_DIR/drivers/gpu/arm/midgard/include -I$MALI_DIR/drivers/gpu/arm/midgard/backend/gpu -I$MALI_DIR/drivers/gpu/arm/midgard/platform/devicetree -I$MALI_DIR/drivers/gpu/arm/midgard/platform/mtk_platform_common -DFMODE_UNSIGNED_OFFSET=0 -DMALI_RELEASE_NAME=\\\"r49p1-00eac0\\\""
+          VDLKM_INC="-include /tmp/mtk_autoconf.h -include linux/cdev.h -include linux/io.h -I$PWD/mtk_mod/gen4-mt79xx/os/linux/include $DRM_INC $AUTO_WIFI_BT_INC -I$PWD/mtk_dev_mod/include/soc/mediatek -I$PWD/mtk_dev_mod/drivers/gpu/mediatek/gpufreq -I$PWD/mtk_dev_mod/drivers/gpu/mediatek/gpufreq/v2/include -I$PWD/mtk_dev_mod/drivers/gpu/mediatek/mt-plat -I$PWD/mtk_dev_mod/drivers/gpu/mediatek/ged/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/perf_common -I$PWD/mtk_dev_mod/drivers/misc/mediatek/sched/eas -I$PWD/mtk_dev_mod/drivers/misc/mediatek/pbm -I$PWD/kernel_612/drivers/remoteproc -I$PWD/mtkcam_mod/mtk-hcp/isp8 -I$PWD/mtkcam_mod/mtk-hcp/legacy -I$PWD/mtkcam_mod/mtk-ipesys-me -I$PWD/mtkcam_mod/img_frm_sync -I$PWD/mtk_mod/conninfra/conn_drv/connv2/src -I$PWD/mtk_mod/conninfra/conn_drv/connv3/src -I$PWD/mtk_mod/conninfra/adaptor/coredump -I$PWD/mtk_mod/conninfra/adaptor/connsyslog -I$PWD/mtk_mod/conninfra/conn_drv/connv2/debug_utility/metlog -I$PWD/mtk_dev_mod/drivers/misc/mediatek/connectivity/common -I$PWD/mtk_mod/conninfra/conn_drv/connv3/debug_utility -I$PWD/mtk_mod/conninfra/conn_drv/connv2/debug_utility/connsyslog -I$PWD/mtk_mod/conninfra/conn_drv/connv2/debug_utility/coredump -I$PWD/mtk_mod/common -I$PWD/mtk_mod/common/debug_utility -I$PWD/mtk_mod/conninfra/conn_drv/connv2/debug_utility -I$PWD/mtk_dev_mod/drivers/misc/mediatek/audio_ipi/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/btif/common/inc -I$PWD/mtk_dev_mod/drivers/soc/mediatek/mmdvfs -I$PWD/mtkcam_mod/imgsys/imgsys/isp8 -I$PWD/mtkcam_mod/imgsys/imgsys/cmdq/isp8 -I$PWD/mtk_dev_mod/sound/soc/mediatek/audio_dsp -I$PWD/mtk_mod/gen4-mt79xx/include/nic -I$PWD/mtk_mod/gen4-mt79xx/include/mgmt -I$PWD/mtk_mod/gen4-mt79xx/include/nan -I$PWD/mtk_mod/gen4-mt79xx/os -I$MALI_DIR/drivers/gpu/arm/midgard -I$MALI_DIR/drivers/gpu/arm/midgard/include -I$MALI_DIR/drivers/gpu/arm/midgard/backend/gpu -I$MALI_DIR/drivers/gpu/arm/midgard/platform/devicetree -I$MALI_DIR/drivers/gpu/arm/midgard/platform/mtk_platform_common -DFMODE_UNSIGNED_OFFSET=0 -DMALI_RELEASE_NAME=\\\"r49p1-00eac0\\\""
           for sub in connfem conninfra adaptor/wlan_page_pool adaptor/build/connac2x gps/gps_pwr gps/gps_scp gps/mi_gps_pwr gps/data_link/plat/v051 fmradio hbt_driver met_drv_v3 mt66xx/6899 gpu/mt6899 gen4-mt79xx; do
             [ -d "$PWD/mtk_mod/$sub" ] || continue
             echo "--- vendor_dlkm: mtk_mod/$sub ---"
@@ -459,6 +450,12 @@ jobs:
                 CONFIG_MALI_REAL_HW=y CONFIG_MALI_NO_MALI=n \
                 CONFIG_MALI_MEMORY_GROUP_MANAGER=y CONFIG_MALI_PROTECTED_MEMORY_ALLOCATOR=y \
                 EXTRA_CFLAGS="$VDLKM_INC -DMALI_USE_CSF=1 -DCONFIG_MALI_CSF_SUPPORT=1 -DCONFIG_MALI_REAL_HW=1 -UCONFIG_MALI_NO_MALI" \
+                -j"$(nproc)" modules 2>&1 | tee -a sweep_vdlkm.log || true
+            elif [ "$sub" = "gps/gps_scp" ]; then
+              make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+                M="$PWD/mtk_mod/$sub" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 HIF=axi HIF_TYPE=axi \
+                $MTK_M_CFGS CONFIG_MTK_COMBO_CHIP_CONSYS_6899=y \
+                ccflags-y="$VDLKM_INC -I$PWD/mtk_dev_mod/drivers/misc/mediatek/conn_scp/conap_scp -DCONFIG_MTK_COMBO_CHIP_CONSYS_6899=1" \
                 -j"$(nproc)" modules 2>&1 | tee -a sweep_vdlkm.log || true
             elif [ "$sub" = "gps/data_link/plat/v051" ]; then
               make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
@@ -489,7 +486,7 @@ jobs:
           echo "--- vendor_dlkm: wlan_drv_gen4m_6899 (CONNAC2X2_SOC7_0 AXI Linux 6.12) ---"
           if [ -f "$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/Kbuild.6899" ]; then
             cp -f "$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/Kbuild.6899" "$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/Kbuild"
-            WIFI612_INC="-include /tmp/mtk_autoconf.h -I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include/mt-plat -I$PWD/mtk_dev_mod/drivers/misc/mediatek/connectivity/common -I$PWD/mtk_dev_mod/drivers/misc/mediatek/connectivity/power_throttling -I$PWD/mtk_dev_mod/drivers/misc/mediatek/eccci/inc -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mddp/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/power_throttling -I$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/aed -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/mtk_mod/conninfra/include -I$PWD/mtk_mod/connfem/include -I$PWD/mtk_mod/adaptor -I$PWD/mtk_mod/adaptor/wlan_page_pool -I$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/include -I$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/include/nic -I$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/include/mgmt -I$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/include/chips -I$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/os/linux/include -I$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/os/linux/hif/common/include -I$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/os/linux/hif/axi/include -Wno-error"
+            WIFI612_INC="-include /tmp/mtk_autoconf.h -I$PWD/mtk_dev_mod/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/include/mt-plat -I$PWD/mtk_dev_mod/drivers/misc/mediatek/connectivity/common -I$PWD/mtk_dev_mod/drivers/misc/mediatek/connectivity/power_throttling -I$PWD/mtk_dev_mod/drivers/misc/mediatek/eccci/inc -I$PWD/mtk_dev_mod/drivers/misc/mediatek/mddp/include -I$PWD/mtk_dev_mod/drivers/misc/mediatek/power_throttling -I$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/aed -I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/mtk_mod/conninfra/include -I$PWD/mtk_mod/conninfra/conn_drv/connv2/debug_utility/include -I$PWD/mtk_mod/conninfra/conn_drv/connv2/debug_utility -I$PWD/mtk_mod/connfem/include -I$PWD/mtk_mod/adaptor -I$PWD/mtk_mod/adaptor/wlan_page_pool -I$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/include -I$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/include/nic -I$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/include/mgmt -I$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/include/chips -I$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/os/linux/include -I$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/os/linux/hif/common/include -I$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m/os/linux/hif/axi/include -Wno-error"
             make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
               M="$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
               KBUILD_MODPOST_WARN=1 \
