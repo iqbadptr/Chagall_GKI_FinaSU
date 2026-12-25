@@ -326,14 +326,20 @@ def fix_specific_sources():
             os.path.join(MTK_DEV, "drivers/thermal/mediatek", tf),
             lambda s: '#include "thermal_core.h"\n' + s if '"thermal_core.h"' not in s else s
         )
-    # Linux 6.12 thermal_zone_device.ops is struct value, not pointer
+    # Linux 6.12 thermal_zone_device.ops is struct value, not pointer (vtskin_temp.c uses tzd->ops!)
     patch_file(
         os.path.join(MTK_DEV, "drivers/thermal/mediatek/vtskin_temp.c"),
-        lambda s: s.replace("!tz->ops || !tz->ops->get_temp", "!tz->ops.get_temp")
-                   .replace("tz->ops && tz->ops->get_temp", "tz->ops.get_temp")
-                   .replace("tz->ops->get_temp", "tz->ops.get_temp")
-                   .replace("tz->ops->", "tz->ops.")
+        lambda s: s.replace("!tzd->ops || !tzd->ops->get_temp", "!tzd->ops.get_temp")
+                   .replace("tzd->ops->get_temp", "tzd->ops.get_temp")
+                   .replace("tzd->ops->", "tzd->ops.")
     )
+
+    # Ensure mi_get_primary_dsi_display is exported for panel_p12a_36 & panel_p12a_42
+    mi_dsi_disp = os.path.join(MTK_DEV, "drivers/gpu/drm/mediatek/mediatek_v2/mi_disp/mi_dsi_display.c")
+    if os.path.exists(mi_dsi_disp):
+        txt_md = open(mi_dsi_disp, errors="ignore").read()
+        if "EXPORT_SYMBOL(mi_get_primary_dsi_display)" not in txt_md and "EXPORT_SYMBOL_GPL(mi_get_primary_dsi_display)" not in txt_md:
+            patch_file(mi_dsi_disp, lambda s: s + "\nEXPORT_SYMBOL(mi_get_primary_dsi_display);\n")
     patch_file(
         os.path.join(MTK_DEV, "drivers/thermal/mediatek/soc_temp_lvts.c"),
         lambda s: s.replace(

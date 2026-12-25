@@ -107,7 +107,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: kernel_612/out
-          key: chagall-612-out-susfs-v3
+          key: chagall-612-out-susfs-v4
 
       - name: Configure & build Image.lz4 + modules (Fase-0)
         if: steps.cache-kout.outputs.cache-hit != 'true'
@@ -119,10 +119,12 @@ jobs:
           p = "drivers/gpu/drm/Kconfig"
           s = open(p).read()
           marker = "\tselect DRM_PANEL_ORIENTATION_QUIRKS\n"
-          add = marker + "\tselect DRM_DISPLAY_HELPER\n\tselect DRM_DISPLAY_DP_HELPER\n\tselect DRM_DISPLAY_HDMI_HELPER\n\tselect DRM_GEM_DMA_HELPER\n"
-          if "select DRM_DISPLAY_HELPER" not in s:
+          add = marker + "\t# CHAGALL_DRM_HELPERS\n\tselect DRM_DISPLAY_HELPER\n\tselect DRM_DISPLAY_DP_HELPER\n\tselect DRM_DISPLAY_HDMI_HELPER\n\tselect DRM_GEM_DMA_HELPER\n"
+          if "CHAGALL_DRM_HELPERS" not in s:
+              assert marker in s, "marker not found in drivers/gpu/drm/Kconfig"
               s = s.replace(marker, add, 1)
               open(p, "w").write(s)
+              print("Patched drivers/gpu/drm/Kconfig with CHAGALL_DRM_HELPERS!")
           '
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 gki_defconfig
           ./scripts/config --file out/.config \
@@ -137,7 +139,8 @@ jobs:
             -m ZSMALLOC -m ZRAM -e ZRAM_WRITEBACK -e ZRAM_MULTI_COMP \
             -e ZRAM_BACKEND_ZSTD -e ZRAM_BACKEND_LZ4 -e ZRAM_BACKEND_LZO
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
-          grep -E "CONFIG_DRM_DISPLAY|CONFIG_DRM_GEM_DMA|CONFIG_REBOOT_MODE|CONFIG_THERMAL_GENERIC_ADC" out/.config || true
+          grep -E "^CONFIG_(DRM_DISPLAY|DRM_GEM_DMA|REBOOT_MODE|THERMAL_GENERIC_ADC)" out/.config || true
+          grep -q "^CONFIG_DRM_DISPLAY_HELPER=y" out/.config
           make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j"$(nproc)" Image.lz4 modules
           ls -lh out/arch/arm64/boot/Image.lz4
 
@@ -265,7 +268,8 @@ jobs:
           make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/mtk_dev_mod/drivers/ufs" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
             CONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK=m CONFIG_SCSI_UFS_MEDIATEK_DBG=m \
-            ccflags-y="-include /tmp/mtk_autoconf.h $BASE_INC -I$PWD/kernel_612/kernel -I$PWD/kernel_612/drivers/devfreq -I$PWD/mtk_dev_mod/drivers/misc/mediatek/power_throttling -DCONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK_MODULE=1 -DCONFIG_SCSI_UFS_MEDIATEK_DBG_MODULE=1" \
+            CONFIG_MTK_BLOCK_IO_TRACER=y CONFIG_RPMB=y \
+            ccflags-y="-include /tmp/mtk_autoconf.h $BASE_INC -I$PWD/mtk_dev_mod/drivers/misc/mediatek/blocktag -I$PWD/mtk_dev_mod/drivers/char/rpmb -I$PWD/kernel_612/kernel -I$PWD/kernel_612/drivers/devfreq -I$PWD/mtk_dev_mod/drivers/misc/mediatek/power_throttling -DCONFIG_DEVICE_MODULES_SCSI_UFS_MEDIATEK_MODULE=1 -DCONFIG_SCSI_UFS_MEDIATEK_DBG_MODULE=1" \
             -j"$(nproc)" modules 2>&1 | tee sweep_ufs.log || true
 
           echo "=== [2] Watchdog + Clocksource + Mailbox + NVMEM ==="
@@ -394,8 +398,8 @@ jobs:
             KBUILD_EXTRA_SYMBOLS="$PWD/mtk_dev_mod/drivers/mailbox/Module.symvers $PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox/Module.symvers $PWD/mtk_dev_mod/drivers/misc/mediatek/mmp/Module.symvers $PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/Module.symvers" \
             $MTK_ALL_CFGS CONFIG_DEVICE_MODULES_DRM_MEDIATEK=m \
             CONFIG_DEVICE_MODULES_DRM_MEDIATEK_V2=m \
-            CONFIG_DRM_MEDIATEK_V2=m CONFIG_MI_DISP=y \
-            ccflags-y="-include /tmp/mtk_autoconf.h $DRM_INC -DCONFIG_MI_DISP=1" \
+            CONFIG_DRM_MEDIATEK_V2=m CONFIG_MI_DISP=y CONFIG_MI_DISP_NOTIFIER=y CONFIG_MI_DISP_SYSFS=y CONFIG_MI_DISP_PROCFS=y CONFIG_MI_DISP_LOG=y \
+            ccflags-y="-include /tmp/mtk_autoconf.h $DRM_INC -DCONFIG_MI_DISP=1 -DCONFIG_MI_DISP_NOTIFIER=1" \
             -j"$(nproc)" modules 2>&1 | tee sweep_drm.log || true
 
           echo "=== [6] Fase-6+7: FULL CHAGALL (MT6899) ALL vendor_boot + core Directories Mega-Sweep ==="
