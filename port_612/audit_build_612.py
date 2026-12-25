@@ -84,9 +84,9 @@ def main():
             if len(parts) >= 2:
                 exported.add(parts[1])
 
-    # Collect all __ksymtab_ symbols exported by all built .ko files
+    # Collect ALL __ksymtab_ symbols exported by all built .ko files (including static PREL32 symbols on arm64!)
     for mod_name, ko_path in ko_files.items():
-        res = subprocess.run(["nm", "-g", "--defined-only", ko_path], capture_output=True, text=True)
+        res = subprocess.run(["nm", "--defined-only", ko_path], capture_output=True, text=True)
         for l in res.stdout.splitlines():
             parts = l.split()
             if len(parts) >= 3 and parts[2].startswith("__ksymtab_"):

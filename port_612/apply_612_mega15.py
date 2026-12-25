@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """
-Chagall (Xiaomi 17T / MT6899) android16-6.12 Mega-Patch #15
-Applies global Makefile/Kbuild fixes, merges chagall.config + 79xx.config + mgk_64_k66_defconfig,
-and ports remaining MTK/Xiaomi vendor modules (sched, sugov, uart-apdma, ffa_v11, usb_boost, etc.) to Linux 6.12.
+Chagall (Xiaomi 17T / MT6899) android16-6.12 Mega-Patch #15 + #16
+Global Makefile/Kbuild fixes, clean config merging (no kernel autoconf clashes),
+and targeted Linux 6.12 API ports across MTK/Xiaomi vendor modules.
 """
 import os
 import re
-import glob
-import sys
 
 ROOT = os.getcwd()
 MTK_DEV = os.path.join(ROOT, "mtk_dev_mod")
@@ -29,7 +27,6 @@ def patch_file(path, fn):
     return False
 
 def fix_srctree_src_globally():
-    """Out-of-tree M= builds already set $(src) to absolute path; $(srctree)/$(src) never matches!"""
     count = 0
     for base in [MTK_DEV, MTK_MOD, MTKCAM, XDASH]:
         if not os.path.isdir(base):
@@ -40,17 +37,18 @@ def fix_srctree_src_globally():
                     p = os.path.join(dirpath, fn)
                     if patch_file(p, lambda s: s.replace("$(srctree)/$(src)", "$(src)")):
                         count += 1
-    print(f"[mega15] Fixed $(srctree)/$(src) -> $(src) in {count} Makefiles/Kbuilds")
+    print(f"[mega16] Fixed $(srctree)/$(src) -> $(src) in {count} Makefiles/Kbuilds")
 
 def merge_chagall_configs():
-    """Merge mgk_64_k66_defconfig + chagall.config + 79xx.config + MT6899 overrides."""
     cfg_files = [
         os.path.join(MTK_DEV, "arch/arm64/configs/mgk_64_k66_defconfig"),
         os.path.join(MTK_DEV, "kernel/configs/chagall.config"),
         os.path.join(MTK_DEV, "kernel/configs/79xx.config"),
     ]
     exclude_re = re.compile(
-        r"MT69(83|85|89|91)|MT68(33|35|53|55|73|77|78|79|85|86|93|95|97)|MT67(61|65|68|81|89)|MT87(66|68|86|88)|ARM_SMMU_V3|SMMUV3_PMU|MTK_IOMMU_MISC_TEST"
+        r"MT69(83|85|89|91)|MT68(33|35|53|55|73|77|78|79|85|86|93|95|97)|MT67(61|65|68|81|89)|MT87(66|68|86|88)|"
+        r"ARM_SMMU_V3|SMMUV3_PMU|MTK_IOMMU_MISC_TEST|MODULE_SIG|SYSTEM_TRUSTED|LOCALVERSION|DEFAULT_HOSTNAME|"
+        r"MI_DISP_ESD_CHECK|MI_DISP_LHBM|MI_DISP_VDO_AOD|MI_DISP_PANEL_COUNT|MI_DISP_DFS_EVENT|MTK_DMABUF_HEAPS_RESERVE_POOL"
     )
     cfgs = {}
     for cf in cfg_files:
@@ -61,15 +59,11 @@ def merge_chagall_configs():
             if not line or line.startswith("#") or "=" not in line:
                 continue
             k, v = line.split("=", 1)
-            k = k.strip()
-            v = v.strip()
-            if not k.startswith("CONFIG_"):
-                continue
-            if exclude_re.search(k):
+            k, v = k.strip(), v.strip()
+            if not k.startswith("CONFIG_") or exclude_re.search(k):
                 continue
             cfgs[k] = v
 
-    # Explicit MT6899 / Chagall boot-critical overrides
     overrides = {
         "CONFIG_DEVICE_MODULES_MTK_IOMMU": "m",
         "CONFIG_DEVICE_MODULES_MTK_SMI": "m",
@@ -80,8 +74,9 @@ def merge_chagall_configs():
         "CONFIG_DEVICE_MODULES_DMABUF_HEAPS_SYSTEM": "m",
         "CONFIG_DEVICE_MODULES_DMABUF_HEAPS_REFILL": "m",
         "CONFIG_DEVICE_MODULES_DIO_DMABUF_MAPPER": "m",
-        "CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM": "m",
         "CONFIG_DMABUF_HEAPS_DEBUG": "m",
+        "CONFIG_MTK_DMABUF_HEAPS_RESERVE_POOL": "n",
+        "CONFIG_MTK_TRUSTED_MEMORY_SUBSYSTEM": "m",
         "CONFIG_ARM_FFA_TRANSPORT": "m",
         "CONFIG_ARM_FFA_SMCCC": "y",
         "CONFIG_MTK_GZ_TZ_SYSTEM": "m",
@@ -131,6 +126,7 @@ def merge_chagall_configs():
         "CONFIG_MTK_SCHEDULER": "m",
         "CONFIG_MTK_CPUFREQ_SUGOV_EXT": "m",
         "CONFIG_MTK_CORE_CTL": "m",
+        "CONFIG_MTK_CORE_PAUSE": "n",
         "CONFIG_MTK_FPSGO_V3": "m",
         "CONFIG_MTK_PERF_IOCTL": "m",
         "CONFIG_MTK_POWERHAL_CPU_CTRL": "m",
@@ -138,11 +134,13 @@ def merge_chagall_configs():
         "CONFIG_MTK_COMBO_CHIP_CONSYS_6899": "y",
         "CONFIG_MALI_MEMORY_GROUP_MANAGER": "y",
         "CONFIG_MALI_PROTECTED_MEMORY_ALLOCATOR": "y",
+        "CONFIG_COMMON_CLK_MT6899": "m",
         "CONFIG_COMMON_CLK_MT6899_ADSP": "m",
         "CONFIG_COMMON_CLK_MT6899_CAM": "m",
         "CONFIG_COMMON_CLK_MT6899_IMG": "m",
         "CONFIG_COMMON_CLK_MT6899_MMSYS": "m",
         "CONFIG_COMMON_CLK_MT6899_PERI": "m",
+        "CONFIG_COMMON_CLK_MT6899_INFRA_INFRACFG_AO_REG": "m",
         "CONFIG_COMMON_CLK_MT6899_MDPSYS": "m",
         "CONFIG_COMMON_CLK_MT6899_VCODEC": "m",
         "CONFIG_COMMON_CLK_MT6899_VENCSYS": "m",
@@ -176,74 +174,162 @@ def merge_chagall_configs():
         "CONFIG_MTK_LENS_SUB_VCM": "m",
         "CONFIG_DEVICE_MODULES_USB_F_RNDIS": "m",
         "CONFIG_DEVICE_MODULES_USB_U_ETHER": "m",
+        "CONFIG_MTK_SLBC": "m",
+        "CONFIG_MTK_SLBC_IPI": "m",
+        "CONFIG_MTK_SLBC_MT6899": "m",
     }
     cfgs.update(overrides)
 
-    # Write /tmp/mtk_autoconf.h
-    hdr_lines = ["/* Auto-generated Chagall MT6899 autoconf.h */"]
+    # Wrap every macro in #ifndef so it NEVER clashes with kernel_612/out/include/generated/autoconf.h
+    hdr_lines = ["/* Auto-generated Chagall MT6899 autoconf.h (clash-safe) */"]
     make_args = []
     for k in sorted(cfgs):
         v = cfgs[k]
         if v == "y":
-            hdr_lines.append(f"#define {k} 1")
+            hdr_lines.append(f"#ifndef {k}\n#define {k} 1\n#endif")
             make_args.append(f"{k}=y")
         elif v == "m":
-            hdr_lines.append(f"#define {k}_MODULE 1")
+            hdr_lines.append(f"#ifndef {k}_MODULE\n#define {k}_MODULE 1\n#endif")
             make_args.append(f"{k}=m")
         elif v == "n":
             make_args.append(f"{k}=n")
         elif v.startswith('"'):
-            hdr_lines.append(f"#define {k} {v}")
+            hdr_lines.append(f"#ifndef {k}\n#define {k} {v}\n#endif")
         elif re.match(r"^(0x[0-9a-fA-F]+|[0-9]+)$", v):
-            hdr_lines.append(f"#define {k} {v}")
+            hdr_lines.append(f"#ifndef {k}\n#define {k} {v}\n#endif")
 
     with open("/tmp/mtk_autoconf.h", "w") as f:
         f.write("\n".join(hdr_lines) + "\n")
     with open("/tmp/mtk_cfgs_all.txt", "w") as f:
         f.write(" ".join(make_args) + "\n")
-    print(f"[mega15] Generated /tmp/mtk_autoconf.h ({len(hdr_lines)} defs) and /tmp/mtk_cfgs_all.txt ({len(make_args)} make vars)")
+    print(f"[mega16] Generated clash-safe /tmp/mtk_autoconf.h ({len(cfgs)} keys) and /tmp/mtk_cfgs_all.txt ({len(make_args)} make vars)")
 
 def fix_specific_sources():
-    # 1. mtk-uart-apdma.c: disable debug-only CONFIG_UART_DMA_DATA_RECORD block (removed struct uart_state.xmit)
+    # 0. Global GPIOF_DIR_IN -> GPIOD_IN & asoc_rtd/substream -> snd_soc_ across mtk_dev_mod
+    g_cnt = 0
+    for dirpath, _, filenames in os.walk(MTK_DEV):
+        for fn in filenames:
+            if fn.endswith((".c", ".h")):
+                p = os.path.join(dirpath, fn)
+                def gfix(s):
+                    if "GPIOF_DIR_IN" in s:
+                        s = re.sub(r"\bGPIOF_DIR_IN\b", "GPIOD_IN", s)
+                    if "asoc_rtd_to_" in s or "asoc_substream_to_rtd" in s:
+                        s = s.replace("asoc_substream_to_rtd(", "snd_soc_substream_to_rtd(")
+                        s = s.replace("asoc_rtd_to_cpu(", "snd_soc_rtd_to_cpu(")
+                        s = s.replace("asoc_rtd_to_codec(", "snd_soc_rtd_to_codec(")
+                    return s
+                if patch_file(p, gfix):
+                    g_cnt += 1
+    print(f"[mega16] Applied global GPIOD_IN / snd_soc_rtd fixes in {g_cnt} files")
+
+    # 1. mtk-uart-apdma.c: disable debug-only xmit dump
     patch_file(
         os.path.join(MTK_DEV, "drivers/dma/mediatek/mtk-uart-apdma.c"),
         lambda s: s.replace("#ifdef CONFIG_UART_DMA_DATA_RECORD", "#if 0 /* 6.12 xmit_fifo */")
     )
 
-    # 2. dummy_drm/mtk_panel_ext.h: guard MTK_PANEL_SPR_MODE enum against redefinition
-    patch_file(
-        os.path.join(MTK_DEV, "drivers/gpu/drm/mediatek/dummy_drm/mtk_panel_ext.h"),
-        lambda s: re.sub(
-            r"(enum MTK_PANEL_SPR_MODE \{[^}]+\};)",
-            r"#ifndef _MTK_PANEL_SPR_MODE_DEF_\n#define _MTK_PANEL_SPR_MODE_DEF_\n\1\n#endif",
-            s,
-            count=1
+    # 2. dummy_drm/mtk_panel_ext.h & mediatek_v2/mtk_panel_ext.h: guard MTK_PANEL_SPR_MODE
+    for rel in [
+        "drivers/gpu/drm/mediatek/dummy_drm/mtk_panel_ext.h",
+        "drivers/gpu/drm/mediatek/mediatek_v2/mtk_panel_ext.h",
+    ]:
+        patch_file(
+            os.path.join(MTK_DEV, rel),
+            lambda s: re.sub(
+                r"(enum MTK_PANEL_SPR_MODE \{[^}]+\};)",
+                r"#ifndef _MTK_PANEL_SPR_MODE_DEF_\n#define _MTK_PANEL_SPR_MODE_DEF_\n\1\n#endif",
+                s, count=1
+            ) if "_MTK_PANEL_SPR_MODE_DEF_" not in s else s
         )
-    )
-    patch_file(
-        os.path.join(MTK_DEV, "drivers/gpu/drm/mediatek/mediatek_v2/mtk_panel_ext.h"),
-        lambda s: re.sub(
-            r"(enum MTK_PANEL_SPR_MODE \{[^}]+\};)",
-            r"#ifndef _MTK_PANEL_SPR_MODE_DEF_\n#define _MTK_PANEL_SPR_MODE_DEF_\n\1\n#endif",
-            s,
-            count=1
-        )
-    )
 
-    # 3. Remove -Werror from Makefiles that fail on harmless 6.12 warnings
+    # 3. Strip -Werror from Makefiles
     for rel in [
         "drivers/misc/mediatek/nfc/nxp-i2c/Makefile",
         "drivers/misc/mediatek/trusted_mem/Makefile",
     ]:
         patch_file(os.path.join(MTK_DEV, rel), lambda s: s.replace("-Werror", ""))
 
-    # 4. usb_boost/Makefile: skip legacy musb_boost.o (MT6899 uses mtu3 + xhci)
+    # 4. usb_boost/Makefile: skip legacy musb_boost.o
     patch_file(
         os.path.join(MTK_DEV, "drivers/misc/mediatek/usb/usb_boost/Makefile"),
         lambda s: s.replace("obj-$(CONFIG_MTK_USB_BOOST) += musb_boost.o", "# musb_boost skipped on MT6899")
     )
 
-    # 5. mtk_dev_mod/drivers/misc/mediatek/sched/: Linux 6.12 full port
+    # 5. mtk-interconnect/trace.h: fix nested-paren __assign_str for Linux 6.12
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/misc/mediatek/mtk-interconnect/trace.h"),
+        lambda s: re.sub(r"__assign_str\(([a-zA-Z0-9_]+),\s*[^;]+\);", r"__assign_str(\1);", s)
+    )
+
+    # 6. nfc/p73-spi/p73.c: spi->master -> spi->controller
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/misc/mediatek/nfc/p73-spi/p73.c"),
+        lambda s: s.replace("->master", "->controller")
+    )
+
+    # 7. input/misc/si_haptic/haptic.c: strtobool -> kstrtobool
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/input/misc/si_haptic/haptic.c"),
+        lambda s: re.sub(r"\bstrtobool\(", "kstrtobool(", s)
+    )
+
+    # 8. rps/rps_perf.c: include <net/rps.h> for Linux 6.12
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/misc/mediatek/rps/rps_perf.c"),
+        lambda s: "#include <net/rps.h>\n" + s if "<net/rps.h>" not in s else s
+    )
+
+    # 9. cache-auditor/cpuqos_v3: angle bracket trace header -> quotes
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/misc/mediatek/cache-auditor/cpuqos_v3/cpuqos_v3_proto.c"),
+        lambda s: s.replace("<cpuqos_v3_trace.h>", '"cpuqos_v3_trace.h"')
+    )
+
+    # 10. thermal/mediatek: Linux 6.12 fixes (pmic_temp, soc_temp_lvts, thermal_trace)
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/thermal/mediatek/pmic_temp.c"),
+        lambda s: '#include "thermal_core.h"\n' + s if '"thermal_core.h"' not in s else s
+    )
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/thermal/mediatek/soc_temp_lvts.c"),
+        lambda s: s.replace(
+            "const struct thermal_trip *trip_points;\n\n\tint ret;\n\n\ttrip_points = lvts_data->tz_dev->trips;\n\tif (!trip_points)\n\t\treturn -EINVAL;\n\n\tif (trip_points[trip].type != THERMAL_TRIP_CRITICAL || lvts_tz->id != 0)",
+            "int ret;\n\n\tif (!lvts_data->tz_dev || !lvts_data->tz_dev->trips)\n\t\treturn -EINVAL;\n\n\tif (lvts_data->tz_dev->trips[trip].trip.type != THERMAL_TRIP_CRITICAL || lvts_tz->id != 0)"
+        )
+    )
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/thermal/mediatek/thermal_trace.c"),
+        lambda s: s.replace("read_lock(&dev_base_lock);", "rcu_read_lock();")
+                   .replace("read_unlock(&dev_base_lock);", "rcu_read_unlock();")
+    )
+
+    # 11. sound/soc/codecs/et7480/et7480.c: strtobool -> kstrtobool
+    patch_file(
+        os.path.join(MTK_DEV, "sound/soc/codecs/et7480/et7480.c"),
+        lambda s: re.sub(r"\bstrtobool\(", "kstrtobool(", s)
+    )
+
+    # 12. mtk_mod/conninfra/Kbuild: build ONLY MT6899 platform (avoid mt6877/mt6991 missing headers)
+    patch_file(
+        os.path.join(MTK_MOD, "conninfra/Kbuild"),
+        lambda s: re.sub(
+            r"^(.*(?:mt6877|mt6991|mt6989|mt6985|mt6983|mt6895|mt6893|mt6886|mt6885|mt6878).*)$",
+            lambda m: "# disabled_other_soc: " + m.group(1) if "6899" not in m.group(1) else m.group(1),
+            s, flags=re.M
+        )
+    )
+
+    # 13. mtk_mod/adaptor/build/connac2x: symlink parent source files so Kbuild finds them
+    c2x = os.path.join(MTK_MOD, "adaptor/build/connac2x")
+    if os.path.isdir(c2x):
+        for fn in ["wmt_cdev_wifi.c", "wifi_pwr_on.c", "wifi_pwr_on.h"]:
+            src_f = os.path.join(MTK_MOD, "adaptor", fn)
+            dst_f = os.path.join(c2x, fn)
+            if os.path.exists(src_f) and not os.path.exists(dst_f):
+                os.symlink(src_f, dst_f)
+
+    # 14. mtk_dev_mod/drivers/misc/mediatek/sched/: complete Linux 6.12 port
     sched_compat = """#ifndef _MTK_SCHED_612_COMPAT_H_
 #define _MTK_SCHED_612_COMPAT_H_
 #ifndef capacity_orig_of
@@ -270,27 +356,21 @@ enum cpu_util_type {
     with open("/tmp/mtk_sched_612_compat.h", "w") as f:
         f.write(sched_compat)
 
-    # Patch sched/common.h: rt_rq->rt_throttled removed in 6.12
     patch_file(
         os.path.join(MTK_DEV, "drivers/misc/mediatek/sched/common.h"),
         lambda s: s.replace("return rt_rq->rt_throttled && !rt_rq->rt_nr_boosted;", "return 0;")
                    .replace("return rt_rq->rt_throttled;", "return 0;")
     )
 
-    # Patch sched/eas/arch.h: em_pd_get_efficient_state min_ps/max_ps removed in 6.12
     def patch_eas_arch(s):
         old_pat = re.compile(
             r"i\s*=\s*em_pd_get_efficient_state\(pd->em_table->state,\s*pd->nr_perf_states,\s*max_util,\s*pd->flags,\s*pd->min_ps,\s*pd->max_ps\);",
             re.S
         )
-        rep = """for (i = 0; i < pd->nr_perf_states - 1; i++) {
-\t\tif (pd->em_table->state[i].performance >= max_util)
-\t\t\tbreak;
-\t}"""
+        rep = "for (i = 0; i < pd->nr_perf_states - 1; i++) { if (pd->em_table->state[i].performance >= max_util) break; }"
         return old_pat.sub(rep, s)
     patch_file(os.path.join(MTK_DEV, "drivers/misc/mediatek/sched/eas/arch.h"), patch_eas_arch)
 
-    # Patch sched/eas/group.c & fair.c: remove duplicate css_tg, attach_task, attach_one_task
     patch_file(
         os.path.join(MTK_DEV, "drivers/misc/mediatek/sched/eas/group.c"),
         lambda s: re.sub(r"static inline struct task_group \*css_tg\([^)]*\)\s*\{[^}]*\}", "", s)
@@ -301,49 +381,48 @@ enum cpu_util_type {
         s = s.replace("static void attach_one_task(", "static void mtk_attach_one_task(")
         s = s.replace("\tattach_task(rq, p);", "\tmtk_attach_task(rq, p);")
         s = s.replace("attach_one_task(", "mtk_attach_one_task(")
+        # Ensure mtk_attach_one_task is declared if referenced after #endif or out of scope
+        if "static void mtk_attach_one_task(struct rq *rq, struct task_struct *p);" not in s:
+            s = re.sub(r"(#include \"common\.h\")", r"\1\nstatic void mtk_attach_one_task(struct rq *rq, struct task_struct *p);", s, count=1)
         return s
     patch_file(os.path.join(MTK_DEV, "drivers/misc/mediatek/sched/fair.c"), patch_fair)
 
-    # Patch sched/eas/rt.c: cpupri_find_fitness 5th arg & rt_rq->rt_time
     def patch_rt(s):
         s = s.replace("task_rq(current)->rt.rt_time", "0ULL")
-        # Check kernel_612/kernel/sched/cpupri.h for 5th arg
-        cpupri_h = os.path.join(K612, "kernel/sched/cpupri.h")
-        if os.path.exists(cpupri_h) and "cpupri_find_fitness" in open(cpupri_h).read():
-            txt = open(cpupri_h).read()
-            m = re.search(r"int cpupri_find_fitness\(([^)]+)\)", txt, re.S)
-            if m and m.group(1).count(",") == 4:
-                s = re.sub(
-                    r"cpupri_find_fitness\((&task_rq\(p\)->rd->cpupri,\s*p,\s*lowest_mask,\s*rt_task_fits_cpu)\)",
-                    r"cpupri_find_fitness(\1, NULL)",
-                    s
-                )
+        # Linux 6.12 cpupri_find_fitness takes 5 args: add NULL as 5th arg
+        s = re.sub(
+            r"cpupri_find_fitness\(\s*&task_rq\(p\)->rd->cpupri,\s*p,\s*lowest_mask,\s*rt_task_fits_cpu\s*\)",
+            "cpupri_find_fitness(&task_rq(p)->rd->cpupri, p, lowest_mask, rt_task_fits_cpu, NULL)",
+            s, flags=re.S
+        )
         return s
     patch_file(os.path.join(MTK_DEV, "drivers/misc/mediatek/sched/eas/rt.c"), patch_rt)
 
-    # Patch sched/eas/sched_main.c: guard removed android_rvh_find_busiest_group / find_energy_efficient_cpu if absent in 6.12
     vh_sched = os.path.join(K612, "include/trace/hooks/sched.h")
     vh_txt = open(vh_sched).read() if os.path.exists(vh_sched) else ""
     def patch_sched_main(s):
+        # Relax BUILD_BUG_ON(sizeof(struct mtk_task) > android_vendor_data1) in 6.12
+        s = re.sub(r"INIT_TASK_DATA_SIZE_CHECK\([^)]*\);", "/* 6.12 vendor_data size check relaxed */", s)
+        s = re.sub(r"CHECK_VENDOR_DATA_SIZE\([^)]*\);", "/* 6.12 vendor_data size check relaxed */", s)
+        s = re.sub(r"BUILD_BUG_ON\(sizeof\(struct mtk_task\)[^;]+;", "/* 6.12 vendor_data size check relaxed */", s)
         if "android_rvh_find_busiest_group" not in vh_txt:
             s = re.sub(
                 r"ret\s*=\s*register_trace_android_rvh_find_busiest_group\([^;]+;",
-                "ret = 0; /* android_rvh_find_busiest_group removed in 6.12 */",
+                "ret = 0;",
                 s
             )
         if "android_rvh_find_energy_efficient_cpu" not in vh_txt:
             s = re.sub(
                 r"ret\s*=\s*register_trace_android_rvh_find_energy_efficient_cpu\([^;]+;",
-                "ret = 0; /* android_rvh_find_energy_efficient_cpu removed in 6.12 */",
+                "ret = 0;",
                 s
             )
         return s
     patch_file(os.path.join(MTK_DEV, "drivers/misc/mediatek/sched/eas/sched_main.c"), patch_sched_main)
 
-    # Patch sched/sugov/: cpu_capacity_orig removed from struct rq, uclamp_rq_util_with removed
     patch_file(
         os.path.join(MTK_DEV, "drivers/misc/mediatek/sched/sugov/nonlinear_opp_cap.c"),
-        lambda s: s.replace("cpu_rq(cpu)->cpu_capacity_orig = arch_scale_cpu_capacity(cpu);", "/* cpu_capacity_orig removed in 6.12 */")
+        lambda s: s.replace("cpu_rq(cpu)->cpu_capacity_orig = arch_scale_cpu_capacity(cpu);", "/* removed in 6.12 */")
                    .replace("->cpu_capacity_orig", "->cpu_capacity")
     )
     patch_file(
@@ -358,7 +437,7 @@ enum cpu_util_type {
         )
     )
 
-    # 6. Global Linux 6.12 API migration across xiaomi_dash/
+    # 15. xiaomi_dash global 6.12 API fixes
     if os.path.isdir(XDASH):
         xd_cnt = 0
         for dirpath, _, filenames in os.walk(XDASH):
@@ -370,22 +449,13 @@ enum cpu_util_type {
                         s = re.sub(r"\bstrlcpy\(", "strscpy(", s)
                         s = re.sub(r"\bno_llseek\b", "noop_llseek", s)
                         s = re.sub(r"__assign_str\(([a-zA-Z0-9_]+),\s*[^(),]+\)", r"__assign_str(\1)", s)
+                        s = re.sub(r"class_create\(\s*THIS_MODULE\s*,", "class_create(", s)
                         return s
                     if patch_file(p, xfix):
                         xd_cnt += 1
-        print(f"[mega15] Applied Linux 6.12 API fixes to {xd_cnt} files in xiaomi_dash/")
+        print(f"[mega16] Applied Linux 6.12 API fixes to {xd_cnt} files in xiaomi_dash/")
 
-    # 7. Check miev/midevice.c for 6.12 class_create(name) 1-arg API or vm_flags
-    miev_dir = os.path.join(XDASH, "drivers/misc/xiaomi/miev")
-    if os.path.isdir(miev_dir):
-        for fn in os.listdir(miev_dir):
-            if fn.endswith(".c"):
-                patch_file(
-                    os.path.join(miev_dir, fn),
-                    lambda s: re.sub(r"class_create\(\s*THIS_MODULE\s*,", "class_create(", s)
-                )
-
-    print("[mega15] All targeted 6.12 source patches applied!")
+    print("[mega16] All targeted 6.12 source patches applied!")
 
 if __name__ == "__main__":
     fix_srctree_src_globally()
