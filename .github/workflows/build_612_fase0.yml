@@ -312,14 +312,26 @@ jobs:
           echo "=== [5] Fase-5: Display (mediatek-drm + mmp + mml from bsp-chagall-w-oss) Sweep ==="
           mkdir -p "$PWD/mtk_dev_mod/drivers/extcon"
           ln -sf "$PWD/kernel_612/drivers/extcon/extcon.h" "$PWD/mtk_dev_mod/drivers/extcon/extcon.h"
-          # Linux 6.12 fixes for mediatek_v2 & vendor_boot: __assign_str 1-arg, t_condition_wq enabled, dma_set_max_seg_size returns void, iommu_fault_event -> iopf_fault, pwm/cqhci/hangdet
+          # Linux 6.12 fixes for mediatek_v2 & vendor_boot: __assign_str 1-arg, t_condition_wq enabled, dma_set_max_seg_size returns void, iommu_fault_event -> iopf_fault, pwm/cqhci/hangdet/tinysys-scmi/mmc
           grep -rl "__assign_str(" "$PWD/mtk_dev_mod/" | xargs -r sed -i -E 's/__assign_str\(([a-zA-Z0-9_]+),[[:space:]]*[^)]+\)/__assign_str(\1)/g'
           sed -i 's/static void cqhci_set_tran_desc(/void cqhci_set_tran_desc(/g' "$PWD/mtk_dev_mod/drivers/mmc/host/cqhci-core.c" 2>/dev/null || true
-          sed -i 's/cfs_rq->exec_clock/0/g; s/PU(rt_nr_migratory);/\/\* PU(rt_nr_migratory); \*\//g' "$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/hangdet/sched_debug.c" 2>/dev/null || true
+          sed -i 's/cfs_rq->exec_clock/0/g; s/PU(rt_nr_migratory);/\/\* PU(rt_nr_migratory); \*\//g; s/P(rt_throttled);/\/\* P(rt_throttled); \*\//g; s/PN(rt_time);/\/\* PN(rt_time); \*\//g; s/PN(rt_runtime);/\/\* PN(rt_runtime); \*\//g' "$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/hangdet/sched_debug.c" 2>/dev/null || true
           sed -i 's/\*per_cpu_ptr(desc->kstat_irqs, \([^)]*\))/per_cpu_ptr(desc->kstat_irqs, \1)->cnt/g' "$PWD/mtk_dev_mod/drivers/misc/mediatek/aee/hangdet/hangdet.c" 2>/dev/null || true
-          sed -i 's/mdp->chip\.dev,/\&mdp->chip.dev,/g' "$PWD/mtk_dev_mod/drivers/pwm/pwm-mtk-disp.c" 2>/dev/null || true
-          sed -i 's/test_bit(QUEUE_FLAG_WC, &mq->queue->queue_flags)/(mq->queue->limits.features \& BLK_FEAT_WRITE_CACHE)/g' "$PWD/mtk_dev_mod/drivers/mmc/host/mtk-mmc.c" 2>/dev/null || true
+          sed -i 's/test_bit(QUEUE_FLAG_WC, &mq->queue->queue_flags)/(mq->queue->limits.features \& BLK_FEAT_WRITE_CACHE)/g; s/blk_queue_write_cache(mq->queue, cache_enabled, false);/if (cache_enabled) mq->queue->limits.features |= BLK_FEAT_WRITE_CACHE; mq->queue->limits.features \&= ~BLK_FEAT_FUA;/g' "$PWD/mtk_dev_mod/drivers/mmc/host/mtk-mmc.c" 2>/dev/null || true
           sed -i 's/get_file_rcu(file)/get_file_rcu(\&file)/g' "$PWD/mtk_dev_mod/drivers/dma-buf/heaps/mtk_heap_debug.c" 2>/dev/null || true
+          perl -0777 -pi -e 's/devm_event_notifier_unregister\(sdev,\s*SCMI_PROTOCOL_TINYSYS,\s*SCMI_EVENT_TINYSYS_NOTIFIER,\s*&f_id,\s*&tinysys_nb\)/devm_event_notifier_unregister(sdev, \&tinysys_nb)/gs' "$PWD/mtk_dev_mod/drivers/misc/mediatek/tinysys_scmi/tinysys-scmi-drv.c" 2>/dev/null || true
+          python3 -c '
+          import sys
+          p = sys.argv[1]
+          with open(p) as f: s = f.read()
+          s = s.replace("struct pwm_chip chip;", "struct pwm_chip *chip;")
+          s = s.replace("return container_of(chip, struct mtk_disp_pwm, chip);", "return pwmchip_get_drvdata(chip);")
+          s = s.replace("mdp = devm_kzalloc(&pdev->dev, sizeof(*mdp), GFP_KERNEL);\n\tif (!mdp)\n\t\treturn -ENOMEM;", "struct pwm_chip *chip = devm_pwmchip_alloc(&pdev->dev, 1, sizeof(*mdp));\n\tif (IS_ERR(chip))\n\t\treturn PTR_ERR(chip);\n\tmdp = pwmchip_get_drvdata(chip);\n\tmdp->chip = chip;")
+          s = s.replace("mdp->chip.dev,", "&pdev->dev,")
+          s = s.replace("mdp->chip.dev = &pdev->dev;\n\tmdp->chip.ops = &mtk_disp_pwm_ops;\n\tmdp->chip.npwm = 1;\n\n\tret = pwmchip_add(&mdp->chip);", "mdp->chip->ops = &mtk_disp_pwm_ops;\n\tret = pwmchip_add(mdp->chip);")
+          s = s.replace("pwmchip_remove(&mdp->chip);", "pwmchip_remove(mdp->chip);")
+          with open(p, "w") as f: f.write(s)
+          ' "$PWD/mtk_dev_mod/drivers/pwm/pwm-mtk-disp.c" 2>/dev/null || true
           sed -i '30,36s/#if 0/#if 1/' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.h"
           sed -i 's/ret = dma_set_max_seg_size(/dma_set_max_seg_size(/g' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/mtk_drm_drv.c" "$PWD/mtk_dev_mod/drivers/iommu/mtk_iommu.c"
           sed -i 's/struct iommu_fault_event/struct iopf_fault/g' "$PWD/mtk_dev_mod/drivers/iommu/arm/arm-smmu-v3/mtk-smmu-v3.h"
@@ -348,6 +360,7 @@ jobs:
             M="$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2" \
             DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
             KBUILD_EXTRA_SYMBOLS="$PWD/mtk_dev_mod/drivers/mailbox/Module.symvers $PWD/mtk_dev_mod/drivers/misc/mediatek/cmdq/mailbox/Module.symvers $PWD/mtk_dev_mod/drivers/misc/mediatek/mmp/Module.symvers $PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mml/Module.symvers" \
+            CONFIG_DEVICE_MODULES_DRM_MEDIATEK=m \
             CONFIG_DEVICE_MODULES_DRM_MEDIATEK_V2=m \
             CONFIG_DRM_MEDIATEK_V2=m \
             ccflags-y="$DRM_INC" \
@@ -355,8 +368,9 @@ jobs:
 
           echo "=== [6] Fase-6+7: FULL CHAGALL (MT6899) ALL 89 vendor_boot Directories Mega-Sweep ==="
           awk -F= '/^CONFIG_[A-Z0-9_]+=y$/ {print "#define " $1 " 1"} /^CONFIG_[A-Z0-9_]+=m$/ {print "#define " $1 "_MODULE 1"}' "$PWD/mtk_dev_mod/arch/arm64/configs/mgk_64_k66_defconfig" > /tmp/mtk_autoconf.h
+          MTK_Y_CFGS=$(grep -E '^CONFIG_(MTK_|DEVICE_MODULES_|VIDEO_MEDIATEK_|SND_SOC_|DRM_|INTERCONNECT_|COMMON_CLK_|PINCTRL_|DEVAPC_|REGULATOR_|USB_|PHY_|MMC_|UFS_|BATTERY_|CHARGER_|MI_)[A-Z0-9_]+=y$' "$PWD/mtk_dev_mod/arch/arm64/configs/mgk_64_k66_defconfig" | grep -vE 'MT69(83|85|89|91)|MT68(33|35|55|77|78|79|86|93|95|97)|MT67(68|81|89)|ARM_SMMU_V3|SMMUV3_PMU|VIDEO_MEDIATEK_VCODEC_V1' | tr '\n' ' ')
           MTK_M_CFGS=$(grep -E '^CONFIG_[A-Z0-9_]+=m$' "$PWD/mtk_dev_mod/arch/arm64/configs/mgk_64_k66_defconfig" | grep -vE 'MT69(83|85|89|91)|MT68(33|35|55|77|78|79|86|93|95|97)|MT67(68|81|89)|ARM_SMMU_V3|SMMUV3_PMU' | tr '\n' ' ')
-          MTK_M_CFGS="$MTK_M_CFGS CONFIG_DEVICE_MODULES_MTK_IOMMU=m CONFIG_COMMON_CLK_MT6899_ADSP=m CONFIG_COMMON_CLK_MT6899_CAM=m CONFIG_COMMON_CLK_MT6899_IMG=m CONFIG_COMMON_CLK_MT6899_MMSYS=m CONFIG_COMMON_CLK_MT6899_PERI=m CONFIG_COMMON_CLK_MT6899_MDPSYS=m CONFIG_COMMON_CLK_MT6899_VCODEC=m CONFIG_COMMON_CLK_MT6899_VENCSYS=m CONFIG_COMMON_CLK_MT6899_VDECSYS=m CONFIG_COMMON_CLK_MT6899_BUS=m CONFIG_COMMON_CLK_MT6899_VLP=m"
+          MTK_M_CFGS="$MTK_Y_CFGS $MTK_M_CFGS CONFIG_DEVICE_MODULES_MTK_IOMMU=m CONFIG_DEVICE_MODULES_MTK_SMI=m CONFIG_DEVICE_MODULES_USB_MTU3=m CONFIG_DEVICE_MODULES_USB_MTU3_DUAL_ROLE=y CONFIG_DEVICE_MODULES_DMABUF_HEAPS_SYSTEM=m CONFIG_DEVICE_MODULES_DMABUF_HEAPS_REFILL=m CONFIG_DEVICE_MODULES_DIO_DMABUF_MAPPER=m CONFIG_MTK_NET_CCMNI=m CONFIG_MTK_QOS_FRAMEWORK=m CONFIG_INTERCONNECT_MTK_MMQOS_COMMON=m CONFIG_INTERCONNECT_MTK_MMQOS_MT6899=m CONFIG_COMMON_CLK_MT6899_ADSP=m CONFIG_COMMON_CLK_MT6899_CAM=m CONFIG_COMMON_CLK_MT6899_IMG=m CONFIG_COMMON_CLK_MT6899_MMSYS=m CONFIG_COMMON_CLK_MT6899_PERI=m CONFIG_COMMON_CLK_MT6899_MDPSYS=m CONFIG_COMMON_CLK_MT6899_VCODEC=m CONFIG_COMMON_CLK_MT6899_VENCSYS=m CONFIG_COMMON_CLK_MT6899_VDECSYS=m CONFIG_COMMON_CLK_MT6899_BUS=m CONFIG_COMMON_CLK_MT6899_VLP=m"
           for sub in drivers/char/hw_random drivers/char/rpmb drivers/clk/mediatek drivers/clocksource drivers/cpufreq drivers/devfreq drivers/dma/mediatek drivers/dma-buf/heaps drivers/gpu/drm/mediatek/dpc/dpc_v1 drivers/gpu/drm/mediatek/dummy_drm drivers/gpu/drm/panel drivers/i2c/busses drivers/i3c/master drivers/iio/adc drivers/input/keyboard drivers/interconnect/mediatek drivers/iommu drivers/leds drivers/memory drivers/memory/mediatek drivers/memory/mediatek/emi_legacy/emi_legacy_v2 drivers/mfd drivers/misc/mediatek/aee/aed drivers/misc/mediatek/aee/hangdet drivers/misc/mediatek/aee/mrdump drivers/misc/mediatek/blocktag drivers/misc/mediatek/clkbuf drivers/misc/mediatek/dcm drivers/misc/mediatek/dvfsrc drivers/misc/mediatek/extcon drivers/misc/mediatek/gate_ic drivers/misc/mediatek/hw_sem drivers/misc/mediatek/i3c_i2c_wrap drivers/misc/mediatek/iommu drivers/misc/mediatek/log_store drivers/misc/mediatek/mdp drivers/misc/mediatek/mkp drivers/misc/mediatek/mmdebug drivers/misc/mediatek/mmdvfs drivers/misc/mediatek/mme/src drivers/misc/mediatek/mminfra drivers/misc/mediatek/monitor_hang drivers/misc/mediatek/mtk-interconnect drivers/misc/mediatek/mtprintk drivers/misc/mediatek/mtprof drivers/misc/mediatek/nfc/nxp-i2c drivers/misc/mediatek/nfc/p73-spi drivers/misc/mediatek/pidmap drivers/misc/mediatek/power_throttling drivers/misc/mediatek/sda drivers/misc/mediatek/slbc drivers/misc/mediatek/smi drivers/misc/mediatek/subpmic drivers/misc/mediatek/swpm drivers/misc/mediatek/tinysys_scmi drivers/misc/mediatek/trusted_mem drivers/misc/mediatek/typec/mux drivers/misc/mediatek/typec/tcpc drivers/misc/mediatek/usb/usb_boost drivers/misc/mediatek/usb/usb_meta drivers/misc/mediatek/usb/usb_xhci drivers/misc/mediatek/vcp/rv drivers/mmc/host drivers/nvmem drivers/pci/controller drivers/power/mca drivers/power/supply drivers/pwm drivers/regulator drivers/reset drivers/rtc drivers/soc/mediatek drivers/soc/mediatek/devapc drivers/spi drivers/spmi drivers/tee/teeperf drivers/tty/serial/8250 drivers/usb/mtu3 sound/soc/mediatek/common; do
             echo "--- Mass-Sweep: $sub ---"
             make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
@@ -427,26 +441,58 @@ jobs:
             fi
           done
 
-          echo "=== [8] Fase-9: Critical Chagall (MT6899) Hardware Sweep (GPU Helpers, CCCI Modem, PHY, Audio/ADSP/Codecs, VCodec, APU, Sensorhub, SoC Co-processors) ==="
+          echo "=== [8] Fase-9: Critical Chagall (MT6899) Hardware Sweep (Panel p12a, GPU Helpers, CCCI Modem, PHY, Audio/ADSP/Codecs, VCodec, APU, GenieZone, Sensorhub, SoC Co-processors) ==="
+          # Revert mtk_dsi.h #if 1 hack so panel_p12a uses mi_dsi_panel.h's t_condition_wq cleanly with -DCONFIG_MI_DISP=1
+          sed -i '30,36s/#if 1/#if 0/' "$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.h" 2>/dev/null || true
+          # Fix out-of-tree wildcard $(srctree)/$(src) in gpufreq/v2/Makefile so mtk_gpufreq_mt6899.ko builds
+          sed -i 's|\$(srctree)/\$(src)|\$(src)|g' "$PWD/mtk_dev_mod/drivers/gpu/mediatek/gpufreq/v2/Makefile" 2>/dev/null || true
           sed -i 's/if (dma_set_max_seg_size(dev, UINT_MAX))/dma_set_max_seg_size(dev, UINT_MAX); if (0)/g' "$PWD/mtk_dev_mod/drivers/misc/mediatek/eccci/hif/ccci_dpmaif_com.c" 2>/dev/null || true
           sed -i 's/vq->num_buffers/vb2_get_num_buffers(vq)/g' "$PWD/mtk_dev_mod/drivers/media/platform/mtk-jpeg/mtk_jpeg_core.c" 2>/dev/null || true
           sed -i 's/\basoc_rtd_to_cpu(/snd_soc_rtd_to_cpu(/g; s/\basoc_rtd_to_codec(/snd_soc_rtd_to_codec(/g' "$PWD/mtk_dev_mod/sound/soc/mediatek/audio_dsp"/*.c 2>/dev/null || true
           sed -i '1i extern int qos_ipi_to_sspm_command(void *buffer, int slot);' "$PWD/mtk_dev_mod/drivers/gpu/mediatek/gpu_bm/gpu_bm.c" 2>/dev/null || true
           sed -i 's/\bGPIOF_DIR_IN\b/GPIOD_IN/g' "$PWD/mtk_dev_mod/sound/soc/codecs/sia91xx"/*.c 2>/dev/null || true
+          # GenieZone Linux 6.12 fixes: ffa rename, kmalloc_large, virtio_find_vqs, follow_pfnmap_start
           grep -rl "ffa_linux_errmap\|ffa_to_linux_errno" "$PWD/mtk_dev_mod/drivers/misc/mediatek/geniezone/" 2>/dev/null | xargs -r sed -i 's/\bffa_linux_errmap\b/mtk_ffa_linux_errmap/g; s/\bffa_to_linux_errno\b/mtk_ffa_to_linux_errno/g'
           grep -rl "kmalloc_large(" "$PWD/mtk_dev_mod/drivers/misc/mediatek/geniezone/" 2>/dev/null | xargs -r sed -i 's/\bkmalloc_large(/kmalloc(/g'
+          python3 -c '
+          import sys
+          p = sys.argv[1]
+          with open(p) as f: s = f.read()
+          old_vq = "err = vdev->config->find_vqs(vdev, allvq_num, vqs, vq_cbs,\n\t\t\t\t     (const char **)vq_names, NULL, NULL);"
+          new_vq = "{\n\t\tstruct virtqueue_info *vqi = kcalloc(allvq_num, sizeof(*vqi), GFP_KERNEL);\n\t\tif (!vqi) return -ENOMEM;\n\t\tfor (i = 0; i < allvq_num; i++) { vqi[i].name = vq_names[i]; vqi[i].callback = vq_cbs[i]; }\n\t\terr = virtio_find_vqs(vdev, allvq_num, vqs, vqi, NULL);\n\t\tkfree(vqi);\n\t}"
+          s = s.replace(old_vq, new_vq)
+          with open(p, "w") as f: f.write(s)
+          p = sys.argv[2]
+          with open(p) as f: s = f.read()
+          s = s.replace("j = follow_pfn(vma, uaddr, &pfns[res]);", "{ struct follow_pfnmap_args _fpa = { .vma = vma, .address = uaddr }; j = follow_pfnmap_start(&_fpa); if (!j) { pfns[res] = _fpa.pfn; follow_pfnmap_end(&_fpa); } }")
+          with open(p, "w") as f: f.write(s)
+          p = sys.argv[3]
+          with open(p) as f: s = f.read()
+          s = s.replace("struct mdw_device {", "DEFINE_MIN_HEAP(uint64_t, mdw_min_heap);\nstruct mdw_device {", 1)
+          s = s.replace("struct min_heap heap;", "struct mdw_min_heap heap;")
+          with open(p, "w") as f: f.write(s)
+          p = sys.argv[4]
+          with open(p) as f: s = f.read()
+          s = s.replace("static void mdw_swap_uint64(void *lhs, void *rhs)", "static void mdw_swap_uint64(void *lhs, void *rhs, void *args)")
+          s = s.replace("static bool mdw_less_than(const void *lhs, const void *rhs)", "static bool mdw_less_than(const void *lhs, const void *rhs, void *args)")
+          s = s.replace("\t.elem_size = sizeof(uint64_t),\n", "")
+          s = s.replace("min_heap_push(&mdev->heap, &predict_start_ts, &mdw_min_heap_funcs);", "min_heap_push(&mdev->heap, &predict_start_ts, &mdw_min_heap_funcs, NULL);")
+          s = s.replace("min_heap_pop(&mdev->heap, &mdw_min_heap_funcs);", "min_heap_pop(&mdev->heap, &mdw_min_heap_funcs, NULL);")
+          with open(p, "w") as f: f.write(s)
+          ' "$PWD/mtk_dev_mod/drivers/misc/mediatek/geniezone/gz-trusty/trusty-ipc.c" "$PWD/mtk_dev_mod/drivers/misc/mediatek/geniezone/mtee-kree/tz_mmap.c" "$PWD/mtk_dev_mod/drivers/misc/mediatek/apusys/midware/2.0/mdw.h" "$PWD/mtk_dev_mod/drivers/misc/mediatek/apusys/midware/2.0/cmd/mdw_cmd_v4.c" 2>/dev/null || true
           grep -rl "thermal_pressure" "$PWD/mtk_dev_mod/drivers/misc/mediatek/sched/" 2>/dev/null | xargs -r sed -i 's/\bthermal_pressure\b/hw_pressure/g'
-          grep -rl "struct min_heap" "$PWD/mtk_dev_mod/drivers/misc/mediatek/apusys/" 2>/dev/null | xargs -r sed -i 's/\bstruct min_heap\b/struct __min_heap/g'
           APU_INC=$(find "$PWD/mtk_dev_mod/drivers/misc/mediatek/apusys" -type d \( -name "include" -o -name "common" -o -name "mdla" -o -name "v2_0" -o -name "v3_0" \) | sed 's/^/-I/' | tr '\n' ' ')
-          for sub in drivers/gpu/drm/panel drivers/gpu/mediatek/ged drivers/gpu/mediatek/gpufreq/v2 drivers/gpu/mediatek/gpueb drivers/gpu/mediatek/hal drivers/gpu/mediatek/gpu_bm drivers/gpu/mediatek/gpu_iommu drivers/phy/mediatek drivers/misc/mediatek/ccci_util drivers/misc/mediatek/eccci drivers/misc/mediatek/ccmni drivers/misc/mediatek/mddp drivers/misc/mediatek/adsp drivers/misc/mediatek/audio_ipi sound/soc/mediatek/audio_dsp sound/soc/codecs/richtek sound/soc/codecs/sia91xx drivers/misc/mediatek/mmqos drivers/misc/mediatek/sspm drivers/misc/mediatek/mcupm drivers/misc/mediatek/scp drivers/misc/mediatek/lpm drivers/misc/mediatek/qos drivers/misc/mediatek/pbm drivers/misc/mediatek/perf_common drivers/media/platform/mtk-vcodec drivers/media/platform/mtk-jpeg drivers/media/platform/mtk-mae drivers/media/platform/mtk-dpe drivers/misc/mediatek/apusys drivers/misc/mediatek/sensor drivers/misc/mediatek/geniezone drivers/misc/mediatek/flashlight drivers/misc/mediatek/vow drivers/misc/mediatek/cm_mgr drivers/misc/mediatek/sched drivers/misc/mediatek/mbraink drivers/misc/mediatek/fpsgo_v3 drivers/misc/mediatek/mdpm drivers/misc/mediatek/conn_scp drivers/misc/mediatek/irtx; do
+          for sub in drivers/gpu/drm/panel drivers/gpu/mediatek/ged drivers/gpu/mediatek/gpufreq/v2 drivers/gpu/mediatek/gpueb drivers/gpu/mediatek/hal drivers/gpu/mediatek/gpu_bm drivers/gpu/mediatek/gpu_iommu drivers/phy/mediatek drivers/misc/mediatek/ccci_util drivers/misc/mediatek/eccci drivers/misc/mediatek/ccmni drivers/misc/mediatek/mddp drivers/misc/mediatek/adsp drivers/misc/mediatek/audio_ipi sound/soc/mediatek/audio_dsp sound/soc/codecs/richtek sound/soc/codecs/sia91xx drivers/misc/mediatek/mmqos drivers/misc/mediatek/sspm/v3 drivers/misc/mediatek/mcupm drivers/misc/mediatek/scp drivers/misc/mediatek/lpm drivers/misc/mediatek/qos drivers/misc/mediatek/pbm drivers/misc/mediatek/perf_common drivers/media/platform/mtk-vcodec drivers/media/platform/mtk-jpeg drivers/media/platform/mtk-mae drivers/media/platform/mtk-dpe drivers/misc/mediatek/apusys drivers/misc/mediatek/sensor drivers/misc/mediatek/geniezone drivers/misc/mediatek/flashlight drivers/misc/mediatek/vow drivers/misc/mediatek/cm_mgr drivers/misc/mediatek/sched drivers/misc/mediatek/mbraink drivers/misc/mediatek/fpsgo_v3 drivers/misc/mediatek/mdpm drivers/misc/mediatek/conn_scp drivers/misc/mediatek/irtx; do
             [ -d "$PWD/mtk_dev_mod/$sub" ] || continue
             echo "--- Chagall-HW: $sub ---"
             GPUFREQ_CFG="CONFIG_MTK_GPUFREQ_V2=m"
             [ "$sub" = "drivers/gpu/mediatek/ged" ] && GPUFREQ_CFG="CONFIG_MTK_GPUFREQ_V2=y"
+            PANEL_EXTRA=""
+            [ "$sub" = "drivers/gpu/drm/panel" ] && PANEL_EXTRA="-I$PWD/mtk_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -DCONFIG_MI_DISP=1"
             make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
               M="$PWD/mtk_dev_mod/$sub" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
-              $MTK_M_CFGS $GPUFREQ_CFG CONFIG_MTK_QOS_FRAMEWORK=y CONFIG_SND_SOC_RT5512=m CONFIG_SND_SOC_SIA91XX=m CONFIG_DRM_PANEL_P12A_36_02_0A_DSC_VDO=m CONFIG_DRM_PANEL_P12A_42_02_0B_DSC_VDO=m \
-              EXTRA_CFLAGS="$VDLKM_INC $APU_INC -I$PWD/mtk_dev_mod/include/uapi -include linux/min_heap.h -DCONFIG_MAX_NR_CPUS=8 -DCONFIG_MTK_GPUFREQ_V2=1 -DCONFIG_MTK_QOS_FRAMEWORK=1 -Dsnd_printk=pr_info -I$PWD/mtk_dev_mod/sound/soc/mediatek/common -I$PWD/mtk_dev_mod/drivers/misc/mediatek/ccci_util -I$PWD/mtk_dev_mod/drivers/misc/mediatek/eccci/inc" \
+              $MTK_M_CFGS $GPUFREQ_CFG CONFIG_SND_SOC_RT5512=m CONFIG_SND_SOC_SIA91XX=m CONFIG_DRM_PANEL_P12A_36_02_0A_DSC_VDO=m CONFIG_DRM_PANEL_P12A_42_02_0B_DSC_VDO=m \
+              EXTRA_CFLAGS="$PANEL_EXTRA $VDLKM_INC $APU_INC -I$PWD/mtk_dev_mod/include/uapi -include linux/min_heap.h -DCONFIG_MAX_NR_CPUS=8 -DCONFIG_MTK_GPUFREQ_V2=1 -DCONFIG_MTK_QOS_FRAMEWORK=1 -Dsnd_printk=pr_info -I$PWD/mtk_dev_mod/sound/soc/mediatek/common -I$PWD/mtk_dev_mod/drivers/misc/mediatek/ccci_util -I$PWD/mtk_dev_mod/drivers/misc/mediatek/eccci/inc" \
               -j"$(nproc)" modules 2>&1 | tee -a sweep_chagall_hw.log || true
           done
 
