@@ -225,7 +225,7 @@ jobs:
           # Linux 6.12 mtk_iommu.c: fwspec->ops removed, mtk_iommu_set_ops removed
           sed -i 's/fwspec->ops != &mtk_iommu_ops/false/g; s/mtk_iommu_set_ops(/\/\/ mtk_iommu_set_ops(/g' "$PWD/mtk_dev_mod/drivers/iommu/mtk_iommu.c" 2>/dev/null || true
           # Linux 6.12 dma-buf/heaps: compat stub for removed register_shrinker
-          sed -i '1i static inline int register_shrinker(void *s, const char *fmt, ...) { return 0; }' "$PWD/mtk_dev_mod/drivers/dma-buf/heaps/mtk_page_pool.c" "$PWD/mtk_dev_mod/drivers/dma-buf/heaps/mtk-deferred-free-helper.c" 2>/dev/null || true
+          sed -i '1i static inline int register_shrinker(void *s, const char *fmt, ...) { return 0; }' "$PWD/mtk_dev_mod/drivers/dma-buf/heaps/mtk_page_pool.c" "$PWD/mtk_dev_mod/drivers/dma-buf/heaps/mtk-deferred-free-helper.c" "$PWD/mtk_dev_mod/drivers/dma-buf/heaps/page_pool.c" "$PWD/mtk_dev_mod/drivers/dma-buf/heaps/deferred-free-helper.c" 2>/dev/null || true
           grep -rl "dma_set_max_seg_size(" mtk_dev_mod/drivers/ | xargs -r sed -i -E 's/[a-zA-Z0-9_]+[[:space:]]*=[[:space:]]*dma_set_max_seg_size\(/dma_set_max_seg_size(/g'
           ln -sf "$PWD/kernel_612/drivers/dma/virt-dma.h" "$PWD/mtk_dev_mod/drivers/dma/virt-dma.h" 2>/dev/null || true
           ln -sf "$PWD/kernel_612/drivers/pci/pci.h" "$PWD/mtk_dev_mod/drivers/pci/pci.h" 2>/dev/null || true
@@ -490,7 +490,7 @@ jobs:
             make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
               M="$PWD/mtk_wifi_612/connectivity/wlan/core/gen4m" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
               KBUILD_MODPOST_WARN=1 \
-              $MTK_M_CFGS \
+              $MTK_M_CFGS CONFIG_MTK_CONNSYS_DEDICATED_LOG_PATH=y \
               EXTRA_CFLAGS="$WIFI612_INC" \
               -j"$(nproc)" modules 2>&1 | tee -a sweep_vdlkm.log || true
           fi

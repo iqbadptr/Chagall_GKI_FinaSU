@@ -239,22 +239,17 @@ def fix_specific_sources():
                     g_cnt += 1
     print(f"[mega21] Applied global GPIOD_IN / snd_soc_rtd / strscpy / MODULE_SOFTDEP fixes in {g_cnt} files")
 
-    # 0a. mrdump Linux 6.12 fixes (Artecxyz af1e1322: kimage_vaddr instead of unexported _text + ULEB128 symbol length)
+    # 0a. mrdump Linux 6.12 fixes: avoid unexported _text / kimage_vaddr (kaslr_offset -> 0) + ULEB128 symbol length
     def patch_mrdump_arm64(s):
-        if "extern u64 kimage_vaddr;" not in s:
-            s = s.replace('#include "mrdump_private.h"', '#include "mrdump_private.h"\n\nextern u64 kimage_vaddr;', 1)
-        s = s.replace(
-            "machdesc_p->kimage_vaddr = (unsigned long)_text;\n#endif\n\tmachdesc_p->kimage_offset = kaslr_offset();",
-            "machdesc_p->kimage_vaddr = (unsigned long)kimage_vaddr;\n\tmachdesc_p->kimage_offset = (unsigned long)(kimage_vaddr - KIMAGE_VADDR);\n#else\n\tmachdesc_p->kimage_offset = kaslr_offset();\n#endif"
-        )
-        s = s.replace("(unsigned long)_text", "(unsigned long)kimage_vaddr")
+        s = s.replace("machdesc_p->kimage_vaddr = (unsigned long)_text;", "machdesc_p->kimage_vaddr = KIMAGE_VADDR;")
+        s = s.replace("machdesc_p->kimage_offset = kaslr_offset();", "machdesc_p->kimage_offset = 0;")
+        s = s.replace("(unsigned long)_text", "KIMAGE_VADDR")
         return s
     patch_file(os.path.join(MTK_DEV, "drivers/misc/mediatek/aee/mrdump/mrdump_arm64.c"), patch_mrdump_arm64)
-    def patch_mrdump_panic(s):
-        if "extern u64 kimage_vaddr;" not in s:
-            s = s.replace("static inline void show_kaslr(void)", "extern u64 kimage_vaddr;\nstatic inline void show_kaslr(void)", 1)
-        return s.replace("kaslr_offset()", "(kimage_vaddr - KIMAGE_VADDR)")
-    patch_file(os.path.join(MTK_DEV, "drivers/misc/mediatek/aee/mrdump/mrdump_panic.c"), patch_mrdump_panic)
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/misc/mediatek/aee/mrdump/mrdump_panic.c"),
+        lambda s: s.replace("kaslr_offset()", "0")
+    )
     patch_file(
         os.path.join(MTK_DEV, "drivers/misc/mediatek/aee/mrdump/mrdump_helper.c"),
         lambda s: s.replace(
