@@ -280,6 +280,22 @@ def fix_specific_sources():
             lambda s: s.replace("#if (MDDP_SUPPORT_NOTIFY_INFO_V1 == 1)", "#if 0 /* Chagall mddp_export.h */")
         )
 
+    # 0a5. mtk_vcodec_dec_v2 & mtk_vcodec_enc_v2: bypass optional closed-source pf_ctrl/vip perf hints so HW video decode/encode are 100% ELF clean
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/media/platform/mtk-vcodec/v2/vcodec_dvfs.c"),
+        lambda s: s.replace(
+            "void mtk_vcodec_cpu_pf_ctrl(struct mtk_vcodec_ctx *ctx, int enable)\n{\n#if IS_ENABLED(CONFIG_MTK_TINYSYS_VCP_SUPPORT)",
+            "void mtk_vcodec_cpu_pf_ctrl(struct mtk_vcodec_ctx *ctx, int enable)\n{\n#if 0 /* closed-source pf_ctrl */"
+        )
+    )
+    patch_file(
+        os.path.join(MTK_DEV, "drivers/media/platform/mtk-vcodec/v2/mtk_vcodec_enc_pm_plat.c"),
+        lambda s: s.replace(
+            "#if IS_ENABLED(CONFIG_MTK_TASK_TURBO)\n\tif (inst->vsi->config.cpu_hint) {",
+            "#if 0 /* closed-source enforce_ct_to_vip */\n\tif (inst->vsi->config.cpu_hint) {"
+        )
+    )
+
     # 0b. mtk-smi-dbg.c L1280: Linux 6.12 3-arg of_property_for_each_u32
     patch_file(
         os.path.join(MTK_DEV, "drivers/misc/mediatek/smi/mtk-smi-dbg.c"),
