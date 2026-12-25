@@ -192,12 +192,12 @@ EOF
 fi
 
 # ==============================================================================
-# 2. BORE CPU Scheduler v7.0.0 (Backported to Android 6.6.118, Zero-Byte-Shift KMI-safe)
+# 2. BORE CPU Scheduler v7.0.6 (Backported to Android 6.6, Zero-Byte-Shift KMI-safe)
 # ==============================================================================
 if [ "$USE_BORE" = "true" ]; then
-  echo "=== [2/3] Applying BORE Scheduler v7.0.4 (Android 6.6.118, KMI-safe) ==="
-  BORE_P="$LOG_DIR/0001-bore-7.0.0.patch"
-  curl -fsSL "https://raw.githubusercontent.com/firelzrd/bore-scheduler/main/patches/stable/0001-linux6.12.37-bore-7.0.4.patch" -o "$BORE_P"
+  echo "=== [2/3] Applying BORE Scheduler v7.0.6 (Android 6.6, KMI-safe) ==="
+  BORE_P="$LOG_DIR/0001-bore-7.0.6.patch"
+  curl -fsSL "https://raw.githubusercontent.com/firelzrd/bore-scheduler/main/patches/stable/0001-linux6.12.37-bore-7.0.6.patch" -o "$BORE_P"
 
   if python3 - "$COMMON_DIR" "$BORE_P" > "$LOG_DIR/bore.log" 2>&1 << 'PYEOF'
 import sys, os, re
@@ -256,9 +256,10 @@ assert old_guard in bore_c, "scoped_guard block not found in bore.c"
 bore_c = bore_c.replace(old_guard, new_guard, 1)
 
 # 3) Local constants for SYSCTL_TWO / SYSCTL_THREE + NULL-terminated ctl_table sentinel for Linux 6.6
+assert "static int __maybe_unused maxval_6_bits  =   63;" in bore_c, "maxval_6_bits anchor not found in bore.c"
 bore_c = bore_c.replace(
-    "static int __maybe_unused maxval_prio    =   39;",
-    "static int __maybe_unused bore_val_two   =    2;\nstatic int __maybe_unused bore_val_three =    3;\nstatic int __maybe_unused maxval_prio    =   39;",
+    "static int __maybe_unused maxval_6_bits  =   63;",
+    "static int __maybe_unused bore_val_two   =    2;\nstatic int __maybe_unused bore_val_three =    3;\nstatic int __maybe_unused maxval_6_bits  =   63;",
     1,
 )
 bore_c = bore_c.replace(".extra2\t\t= SYSCTL_TWO,", ".extra2\t\t= &bore_val_two,")
@@ -275,7 +276,7 @@ bore_c = bore_c.replace(
     1,
 )
 open(os.path.join(cdir, "kernel/sched/bore.c"), "w", encoding="utf-8").write(bore_c)
-print("BORE v7.0.4: extracted & adapted bore.h and bore.c for Linux 6.6")
+print("BORE v7.0.6: extracted & adapted bore.h and bore.c for Linux 6.6")
 
 # ------------------------------------------------------------------
 # B) include/linux/sched.h (ZERO-BYTE-SHIFT KMI-SAFE!)
@@ -344,7 +345,7 @@ ts_kabi_new = """#if defined(CONFIG_SCHED_BORE) && !defined(__GENKSYMS__)
 assert ts_kabi_old in sh, "ANDROID_KABI_RESERVE(3..7) not found in struct task_struct"
 sh = sh.replace(ts_kabi_old, ts_kabi_new, 1)
 open(sh_path, "w", encoding="utf-8").write(sh)
-print("BORE v7.0.4: patched include/linux/sched.h (0-byte shift, sched_entity untouched!)")
+print("BORE v7.0.6: patched include/linux/sched.h (0-byte shift, sched_entity untouched!)")
 
 # ------------------------------------------------------------------
 # C) init/Kconfig & kernel/Kconfig.hz
@@ -356,7 +357,7 @@ if "config SCHED_BORE" not in ik:
 \tbool "Burst-Oriented Response Enhancer"
 \tdefault y
 \thelp
-\t  Burst-Oriented Response Enhancer (BORE) v7.0.0 CPU scheduler
+\t  Burst-Oriented Response Enhancer (BORE) v7.0.6 CPU scheduler
 \t  modification for improved interactive and gaming responsiveness.
 
 """
@@ -407,7 +408,7 @@ if "linux/sched/bore.h" not in fk:
     open(fk_path, "w", encoding="utf-8").write(fk)
 
 # ------------------------------------------------------------------
-# E) kernel/futex/waitwake.c (BORE v7.0.4 Futex Wakeup Boost)
+# E) kernel/futex/waitwake.c (BORE v7.0.6 Futex Wakeup Boost)
 # ------------------------------------------------------------------
 fw_path = os.path.join(cdir, "kernel/futex/waitwake.c")
 fw = open(fw_path, encoding="utf-8").read()
@@ -436,7 +437,7 @@ if "futex_waiting" not in fw:
         )
         fw = fw[:m_fw.start()] + new_fw + fw[m_fw.end():]
         open(fw_path, "w", encoding="utf-8").write(fw)
-        print("BORE v7.0.4: patched futex/waitwake.c (Android 6.6 vendor-hook block)")
+        print("BORE v7.0.6: patched futex/waitwake.c (Android 6.6 vendor-hook block)")
     else:
         m_fw2 = re.search(
             r'(if \(!timeout \|\| timeout->task\)\s*\n)(\s*)(freezable_schedule\(\);|schedule\(\);)',
@@ -459,8 +460,8 @@ if "futex_waiting" not in fw:
         )
         fw = fw[:m_fw2.start()] + new_fw + fw[m_fw2.end():]
         open(fw_path, "w", encoding="utf-8").write(fw)
-        print(f"BORE v7.0.4: patched futex/waitwake.c ({sched_call})")
-print("BORE v7.0.4: patched Kconfig, exit.c, fork.c, futex/waitwake.c")
+        print(f"BORE v7.0.6: patched futex/waitwake.c ({sched_call})")
+print("BORE v7.0.6: patched Kconfig, exit.c, fork.c, futex/waitwake.c")
 
 # ------------------------------------------------------------------
 # F) kernel/sched/Makefile, build_utility.c, core.c, sched.h
@@ -501,6 +502,16 @@ if "linux/sched/bore.h" not in sc:
     assert old_slw in sc, "set_load_weight anchor not found in core.c"
     sc = sc.replace(old_slw, new_slw, 1)
 
+    old_slw_w = "\t\tload->weight = scale_load(sched_prio_to_weight[prio]);\n\t\tload->inv_weight = sched_prio_to_wmult[prio];"
+    new_slw_w = """#ifdef CONFIG_SCHED_BORE
+\t\tload_weight_of_prio_bore(prio, load);
+#else /* !CONFIG_SCHED_BORE */
+\t\tload->weight = scale_load(sched_prio_to_weight[prio]);
+\t\tload->inv_weight = sched_prio_to_wmult[prio];
+#endif /* CONFIG_SCHED_BORE */"""
+    assert old_slw_w in sc, "set_load_weight weight lookup anchor not found in core.c"
+    sc = sc.replace(old_slw_w, new_slw_w, 1)
+
     old_si = "\twait_bit_init();"
     new_si = "#ifdef CONFIG_SCHED_BORE\n\tsched_init_bore();\n#endif /* CONFIG_SCHED_BORE */\n\n\twait_bit_init();"
     assert old_si in sc, "wait_bit_init() anchor not found in core.c"
@@ -520,7 +531,7 @@ if "sched_update_min_base_slice" not in sch:
     assert old_s2 in sch, "sysctl_sched_base_slice decl not found in sched.h"
     sch = sch.replace(old_s2, new_s2, 1)
     open(sch_path, "w", encoding="utf-8").write(sch)
-# Expose set_load_weight for BORE v7.0.4 switched_to_fair() (static in 6.6, extern in 6.12)
+# Expose set_load_weight for BORE v7.0.6 switched_to_fair() (static in 6.6, extern in 6.12)
 cp_slw = os.path.join(cdir, "kernel/sched/core.c")
 core_txt = open(cp_slw, encoding="utf-8").read()
 if "static void set_load_weight(struct task_struct *p, bool update_load)" in core_txt:
@@ -540,7 +551,7 @@ if "extern void set_load_weight(struct task_struct *p, bool update_load);" not i
     )
     open(sp_slw, "w", encoding="utf-8").write(sh_txt)
 
-print("BORE v7.0.4: patched Makefile, build_utility.c, core.c, sched.h")
+print("BORE v7.0.6: patched Makefile, build_utility.c, core.c, sched.h")
 
 # ------------------------------------------------------------------
 # G) kernel/sched/debug.c
@@ -618,10 +629,10 @@ DEFINE_SYSCTL_SCHED_FUNC(min_base_slice, min_base_slice)
     if old_d3 in dbg:
         dbg = dbg.replace(old_d3, new_d3, 1)
     open(dbg_path, "w", encoding="utf-8").write(dbg)
-print("BORE v7.0.4: patched kernel/sched/debug.c")
+print("BORE v7.0.6: patched kernel/sched/debug.c")
 
 # ------------------------------------------------------------------
-# H) kernel/sched/fair.c (Android 6.6.118 EEVDF + BORE v7.0.4)
+# H) kernel/sched/fair.c (Android 6.6 EEVDF + BORE v7.0.6)
 # ------------------------------------------------------------------
 fp = os.path.join(cdir, "kernel/sched/fair.c")
 fair = open(fp, encoding="utf-8").read()
@@ -680,6 +691,40 @@ new_el = old_el + "\n#ifdef CONFIG_SCHED_BORE\n\tif (static_branch_likely(&sched
 assert old_el in fair, "entity_lag limit line not found in fair.c"
 fair = fair.replace(old_el, new_el, 1)
 
+# 5B) pick_eevdf(): BORE v7.0.6 RUN_TO_PARITY protect_slice_lv condition
+old_rtp = "\tif (sched_feat(RUN_TO_PARITY) && curr && curr->vlag == curr->deadline)\n\t\treturn curr;"
+new_rtp = """\tif (sched_feat(RUN_TO_PARITY) && curr && curr->vlag == curr->deadline) {
+#ifdef CONFIG_SCHED_BORE
+\t\tif (static_branch_likely(&sched_bore_key)) {
+\t\t\tif ((static_branch_likely(&sched_burst_protect_slice_cond_key) ||
+\t\t\t     static_branch_unlikely(&sched_burst_protect_slice_prefer_key)) &&
+\t\t\t    (!entity_is_task(curr) || !task_of(curr)->bore.futex_waiting))
+\t\t\t\treturn curr;
+\t\t} else
+#endif /* CONFIG_SCHED_BORE */
+\t\t\treturn curr;
+\t}"""
+assert old_rtp in fair, "RUN_TO_PARITY anchor not found in fair.c"
+fair = fair.replace(old_rtp, new_rtp, 1)
+
+# 5C) do_preempt_weight() helper + check_preempt_wakeup() slice protection cancel
+old_cpw = "\tif (pick_eevdf(cfs_rq) == pse)\n\t\tgoto preempt;"
+new_cpw = """#ifdef CONFIG_SCHED_BORE
+\tif (sched_feat(RUN_TO_PARITY) && se->vlag == se->deadline &&
+\t    static_branch_likely(&sched_bore_key) &&
+\t    static_branch_likely(&sched_burst_protect_slice_cond_key) &&
+\t    !(static_branch_unlikely(&sched_burst_protect_slice_prefer_key)
+\t      ? (pse->load.weight <= se->load.weight)
+\t      : (pse->load.weight <  se->load.weight)) &&
+\t    entity_eligible(cfs_rq, pse) &&
+\t    (entity_before(pse, se) || !entity_eligible(cfs_rq, se)))
+\t\tse->vlag = se->deadline - 1;
+#endif /* CONFIG_SCHED_BORE */
+\tif (pick_eevdf(cfs_rq) == pse)
+\t\tgoto preempt;"""
+assert old_cpw in fair, "check_preempt_wakeup pick_eevdf anchor not found in fair.c"
+fair = fair.replace(old_cpw, new_cpw, 1)
+
 # 6) Guard sched_update_scaling()
 m_sus = re.search(r'(int sched_update_scaling\(void\)\n\{.*?\n\})', fair, re.DOTALL)
 assert m_sus, "sched_update_scaling() not found in fair.c"
@@ -691,9 +736,28 @@ assert m_uc, "update_curr entity_is_task block not found in fair.c"
 tvar = m_uc.group(2)
 fair = fair[:m_uc.end()] + f"\n\n#ifdef CONFIG_SCHED_BORE\n\t\tupdate_curr_bore({tvar}, delta_exec);\n#endif /* CONFIG_SCHED_BORE */" + fair[m_uc.end():]
 
-# 8) Export reweight_entity() for bore.c
+# 8) Export reweight_entity() for bore.c & route reweight_task() through load_weight_of_prio_bore() (prio 0..46 safe!)
 assert "static void reweight_entity(" in fair, "static void reweight_entity not found in fair.c"
 fair = fair.replace("static void reweight_entity(", "void reweight_entity(", 1)
+
+old_rwt = """\tunsigned long weight = scale_load(sched_prio_to_weight[prio]);
+
+\treweight_entity(cfs_rq, se, weight);
+\tload->inv_weight = sched_prio_to_wmult[prio];"""
+new_rwt = """#ifdef CONFIG_SCHED_BORE
+\tstruct load_weight lw;
+
+\tload_weight_of_prio_bore(prio, &lw);
+\treweight_entity(cfs_rq, se, lw.weight);
+\tload->inv_weight = lw.inv_weight;
+#else /* !CONFIG_SCHED_BORE */
+\tunsigned long weight = scale_load(sched_prio_to_weight[prio]);
+
+\treweight_entity(cfs_rq, se, weight);
+\tload->inv_weight = sched_prio_to_wmult[prio];
+#endif /* CONFIG_SCHED_BORE */"""
+assert old_rwt in fair, "reweight_task weight lookup anchor not found in fair.c"
+fair = fair.replace(old_rwt, new_rwt, 1)
 
 # 9) place_entity(): Futex vslice=0 boost + wakeup vslice halving + sleep credit
 m_pe = re.search(
@@ -738,7 +802,7 @@ bore_dtf = """
 \t\tif (b_cfs_rq->curr == se)
 \t\t\tupdate_curr(b_cfs_rq);
 \t\tbore_note_sleep(p, rq_clock(rq));
-\t\tif (p->in_iowait || !(READ_ONCE(p->__state) & TASK_UNINTERRUPTIBLE))
+\t\tif (p->in_iowait || !(READ_ONCE(p->__state) & (TASK_UNINTERRUPTIBLE | TASK_RTLOCK_WAIT)))
 \t\t\trestart_burst_bore(p);
 \t}
 #endif /* CONFIG_SCHED_BORE */"""
@@ -778,21 +842,21 @@ assert m_stf, "switched_to_fair anchor not found in fair.c"
 fair = fair[:m_stf.end()] + "\n#ifdef CONFIG_SCHED_BORE\n\treset_task_bore(p);\n\tset_load_weight(p, true);\n#endif /* CONFIG_SCHED_BORE */" + fair[m_stf.end():]
 
 open(fp, "w", encoding="utf-8").write(fair)
-print("BORE v7.0.4: patched kernel/sched/fair.c cleanly (6.6 EEVDF + KMI-safe!)")
+print("BORE v7.0.6: patched kernel/sched/fair.c cleanly (6.6 EEVDF + KMI-safe!)")
 PYEOF
   then
     cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_SCHED_BORE=y
 EOF
     git_checkpoint "bore-v7-applied"
-    summary_ok "BORE Scheduler v7.0.4" "Backported to 6.6.118 (Futex boost, sleep credit, lockless cache, 0-byte-shift KMI-safe)"
+    summary_ok "BORE Scheduler v7.0.6" "Backported to 6.6 (47-level prio weight, protect_slice_lv, Futex boost, sleep credit, 0-byte-shift KMI-safe)"
   else
-    echo "BORE v7.0.4 patching failed:"
+    echo "BORE v7.0.6 patching failed:"
     cat "$LOG_DIR/bore.log"
     if [ "$SKIP_INCOMPATIBLE" = "true" ]; then
-      git_rollback "BORE Scheduler v7.0.4"
+      git_rollback "BORE Scheduler v7.0.6"
     else
-      echo "::error::BORE v7.0.4 patch failed"
+      echo "::error::BORE v7.0.6 patch failed"
       exit 1
     fi
   fi
@@ -1382,12 +1446,12 @@ enable_kcfg_if_defined() {
   fi
 }
 
-sed -i '/^CONFIG_WQ_POWER_EFFICIENT_DEFAULT/d; /^CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^# CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^CONFIG_LRU_GEN_ENABLED/d; /^CONFIG_NET_SCH_DEFAULT/d; /^CONFIG_DEFAULT_FQ/d; /^CONFIG_DEFAULT_PFIFO_FAST/d; /^CONFIG_DEFAULT_NET_SCH=/d' "$DEFCONFIG"
+sed -i '/^CONFIG_WQ_POWER_EFFICIENT_DEFAULT/d; /^CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^# CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^CONFIG_LRU_GEN_ENABLED/d; /^# CONFIG_LRU_GEN_ENABLED/d; /^CONFIG_NET_SCH_DEFAULT/d; /^CONFIG_DEFAULT_FQ/d; /^CONFIG_DEFAULT_PFIFO_FAST/d; /^CONFIG_DEFAULT_NET_SCH=/d' "$DEFCONFIG"
 cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
 # CONFIG_RCU_LAZY_DEFAULT_OFF is not set
 CONFIG_LRU_GEN=y
-CONFIG_LRU_GEN_ENABLED=y
+# CONFIG_LRU_GEN_ENABLED is not set
 CONFIG_NET_SCH_DEFAULT=y
 CONFIG_DEFAULT_FQ=y
 CONFIG_DEFAULT_NET_SCH="fq"
@@ -1407,7 +1471,7 @@ for extra_cfg in \
   enable_kcfg_if_defined "$extra_cfg"
 done
 
-summary_ok "Battery, Gaming & Network Defaults" "WQ_POWER_EFFICIENT=y, MGLRU(1000ms), page_cluster=0, compaction=10, FQ+SYN_COOKIES+TCP low-latency, BPF_UNPRIV_OFF, Gamepad+NTFS3"
+summary_ok "Battery, Gaming & Network Defaults" "WQ_POWER_EFFICIENT=y, MGLRU=default-off(KMI-safe), page_cluster=0, compaction=10, FQ+SYN_COOKIES+TCP low-latency, BPF_UNPRIV_OFF, Gamepad+NTFS3"
 
 # ==============================================================================
 # 6. Disable TCP BIC so ColorOS init cannot override BBRv3 -> bic
@@ -1423,7 +1487,7 @@ fi
 # 9. Auto-Verification Check (Config & KMI Sanity)
 # ==============================================================================
 echo "=== [9/9] Auto-Verification Check ==="
-for req in CONFIG_SCHED_BORE=y CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y CONFIG_DEFAULT_FQ=y CONFIG_LRU_GEN_ENABLED=y CONFIG_BOEFFLA_WL_BLOCKER=y; do
+for req in CONFIG_SCHED_BORE=y CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y CONFIG_DEFAULT_FQ=y CONFIG_LRU_GEN=y "# CONFIG_LRU_GEN_ENABLED is not set" CONFIG_BOEFFLA_WL_BLOCKER=y; do
   if grep -q "^${req}$" "$DEFCONFIG"; then
     echo "  [OK] $req"
   else

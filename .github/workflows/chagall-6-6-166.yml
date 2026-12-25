@@ -1,4 +1,4 @@
-name: Chagall (Xiaomi 17T) - 6.6.166 LTS Upstream Merge (FinaSU v2.1.0 + SUSFS)
+name: Chagall (Xiaomi 17T) - 6.6.166 Official AOSP LTS (FinaSU v2.2.0 + SUSFS 2.4.0 + BORE 7.0.6)
 
 permissions:
   contents: write
@@ -63,7 +63,7 @@ on:
         type: boolean
         default: true
       use_bore:
-        description: "BORE v7.0.4 (stable) CPU Scheduler (KMI-safe untuk MTK Chagall)"
+        description: "BORE v7.0.6 (stable) CPU Scheduler (KMI-safe untuk MTK Chagall)"
         required: true
         type: boolean
         default: true
@@ -85,7 +85,7 @@ on:
 
 jobs:
   get-ksu-manager:
-    name: Fetch FinaSU v2.1.0 Manager Metadata
+    name: Fetch FinaSU v2.2.0 Manager Metadata
     uses: ./.github/workflows/get-manager.yml
     with:
       kernelsu_variant: FinaSU
@@ -93,7 +93,7 @@ jobs:
       ksu_mode: "skip_susfs_mod"
 
   build-chagall-6-6-166:
-    name: "Chagall 6.6.166 LTS Upstream Merge (FinaSU v2.1.0 + BORE 7.0.4 + ADIOS 4)"
+    name: "Chagall 6.6.166 Official AOSP LTS (FinaSU v2.2.0 + BORE 7.0.6 + ADIOS 4)"
     needs: get-ksu-manager
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/build.yml
@@ -108,6 +108,7 @@ jobs:
       ksu_commit: ${{ needs.get-ksu-manager.outputs.ksuCommit }}
       ksu_cert_size: ${{ needs.get-ksu-manager.outputs.managerCertSize }}
       ksu_cert_hash: ${{ needs.get-ksu-manager.outputs.managerCertHash }}
+      ksu_version_label: ${{ needs.get-ksu-manager.outputs.channelTag }}
       enable_susfs: true
       ksu_mode: "关闭"
       use_bbg: ${{ inputs.use_bbg }}
@@ -125,7 +126,7 @@ jobs:
       version: ${{ inputs.custom_version }}
       build_time: ""
       use_adios: ${{ inputs.use_adios }}
-      merge_linux_6_6_166: true
+      merge_linux_6_6_166: false
       use_bore: ${{ inputs.use_bore }}
       use_reflex: ${{ inputs.use_reflex }}
       use_smartutil: ${{ inputs.use_smartutil }}

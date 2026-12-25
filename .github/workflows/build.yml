@@ -346,7 +346,7 @@ jobs:
           [ "${{ inputs.enable_susfs }}" = "true" ] && AK3_ROOT="${AK3_ROOT} + SUSFS v2.4.0"
 
           AK3_SCHED=""
-          [ "${{ inputs.use_bore }}" = "true" ] && AK3_SCHED="BORE v7.0.4"
+          [ "${{ inputs.use_bore }}" = "true" ] && AK3_SCHED="BORE v7.0.6"
           if [ "${{ inputs.use_adios }}" = "true" ]; then
             AK3_SCHED="${AK3_SCHED:+${AK3_SCHED} | }ADIOS v4.0.0-rc1"
           fi
