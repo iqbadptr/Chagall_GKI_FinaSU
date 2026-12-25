@@ -446,7 +446,7 @@ jobs:
             make -k -C kernel_612 O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
               M="$PWD/mtk_dev_mod/$sub" DEVICE_MODULES_PATH="$PWD/mtk_dev_mod" MTK_PLATFORM=mt6899 \
               $MTK_M_CFGS $GPUFREQ_CFG CONFIG_MTK_QOS_FRAMEWORK=y CONFIG_SND_SOC_RT5512=m CONFIG_SND_SOC_SIA91XX=m CONFIG_DRM_PANEL_P12A_36_02_0A_DSC_VDO=m CONFIG_DRM_PANEL_P12A_42_02_0B_DSC_VDO=m \
-              EXTRA_CFLAGS="$VDLKM_INC $APU_INC -include linux/min_heap.h -DCONFIG_MAX_NR_CPUS=8 -DCONFIG_MTK_GPUFREQ_V2=1 -DCONFIG_MTK_QOS_FRAMEWORK=1 -Dsnd_printk=pr_info -I$PWD/mtk_dev_mod/sound/soc/mediatek/common -I$PWD/mtk_dev_mod/drivers/misc/mediatek/ccci_util -I$PWD/mtk_dev_mod/drivers/misc/mediatek/eccci/inc" \
+              EXTRA_CFLAGS="$VDLKM_INC $APU_INC -I$PWD/mtk_dev_mod/include/uapi -include linux/min_heap.h -DCONFIG_MAX_NR_CPUS=8 -DCONFIG_MTK_GPUFREQ_V2=1 -DCONFIG_MTK_QOS_FRAMEWORK=1 -Dsnd_printk=pr_info -I$PWD/mtk_dev_mod/sound/soc/mediatek/common -I$PWD/mtk_dev_mod/drivers/misc/mediatek/ccci_util -I$PWD/mtk_dev_mod/drivers/misc/mediatek/eccci/inc" \
               -j"$(nproc)" modules 2>&1 | tee -a sweep_chagall_hw.log || true
           done
 
