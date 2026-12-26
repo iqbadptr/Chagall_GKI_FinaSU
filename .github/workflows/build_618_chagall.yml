@@ -153,7 +153,6 @@ jobs:
           echo "=== Building xiaomi_touch_chagall ==="
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch" \
-            KBUILD_EXTRA_SYMBOLS="$KDIR/Module.symvers" \
             CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON=m \
             EXTRA_CFLAGS="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -DCONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON_MODULE=1 -Wno-error -Wno-error=incompatible-function-pointer-types" \
             -j"$(nproc)" modules
@@ -161,7 +160,7 @@ jobs:
           echo "=== Building nt38771_touch_chagall ==="
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/xiaomi_dash/drivers/input/touchscreen/NT38771" \
-            KBUILD_EXTRA_SYMBOLS="$KDIR/Module.symvers $PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/Module.symvers" \
+            KBUILD_EXTRA_SYMBOLS="$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/Module.symvers" \
             CONFIG_TOUCHSCREEN_NT38771=m \
             EXTRA_CFLAGS="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -I$KDIR/MTK_kernel_device_modules/drivers/gpu/drm/mediatek/mediatek_v2 -I$KDIR/MTK_kernel_device_modules/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -DCONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON_MODULE=1 -Wno-error -Wno-error=incompatible-function-pointer-types" \
             -j"$(nproc)" modules
@@ -178,7 +177,6 @@ jobs:
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PANEL_DIR" \
             DEVICE_MODULES_PATH="$DM618" MTK_PLATFORM=mt6899 \
-            KBUILD_EXTRA_SYMBOLS="$KDIR/Module.symvers" \
             EXTRA_CFLAGS="-I$DM618/include -I$DM618/include/uapi -I$DM618/drivers/gpu/drm/mediatek/mediatek_v2 -I$DM618/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -I$DM618/drivers/misc/mediatek/mtk-interconnect -I$DM618/drivers/misc/mediatek/include -I$DM618/drivers/misc/mediatek/include/mt-plat -I$DM618/drivers/misc/mediatek/smi -I$DM618/drivers/misc/mediatek/mme -I$DM618/drivers/misc/mediatek/scp/include -I$DM618/drivers/leds -DCONFIG_MI_DISP=1 -Wno-error -Wno-error=incompatible-function-pointer-types" \
             -j"$(nproc)" modules
 
@@ -188,7 +186,6 @@ jobs:
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/chagall_dev_mod/sound/soc/codecs/sia91xx" \
             DEVICE_MODULES_PATH="$DM618" MTK_PLATFORM=mt6899 \
-            KBUILD_EXTRA_SYMBOLS="$KDIR/Module.symvers" \
             CONFIG_SND_SOC_SIA91XX=m \
             EXTRA_CFLAGS="-I$DM618/include -Wno-error -Wno-error=incompatible-function-pointer-types" \
             -j"$(nproc)" modules
@@ -202,7 +199,6 @@ jobs:
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/chagall_dev_mod/drivers/power/supply" \
             DEVICE_MODULES_PATH="$DM618" MTK_PLATFORM=mt6899 \
-            KBUILD_EXTRA_SYMBOLS="$KDIR/Module.symvers" \
             EXTRA_CFLAGS="-I$DM618/include -I$PWD/chagall_dev_mod/drivers/power/supply -I$DM618/drivers/misc/mediatek/include -I$DM618/drivers/misc/mediatek/include/mt-plat -I$DM618/drivers/misc/mediatek/typec/tcpc/inc -Wno-error -Wno-error=incompatible-function-pointer-types" \
             -j"$(nproc)" modules
 
