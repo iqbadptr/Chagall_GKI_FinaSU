@@ -58,11 +58,36 @@ jobs:
           DIST_DIR="$GITHUB_WORKSPACE/chagall-618-dist" \
           ./build.sh tools sources
 
-      - name: Integrate Latest FinaSU (LyraVoid/FinaSU)
+      - name: Integrate Latest FinaSU (LyraVoid/FinaSU) + Manager Cert
         if: ${{ github.event_name == 'push' || inputs.enable_finasu == true }}
         run: |
           git clone --depth=1 https://github.com/LyraVoid/FinaSU.git "$GITHUB_WORKSPACE/KernelSU"
           echo "FinaSU commit: $(git -C "$GITHUB_WORKSPACE/KernelSU" rev-parse --short HEAD)"
+          # Extract and inject official FinaSU Manager certificate into second signature slot
+          REL_APK=$(mktemp -d)/manager.apk
+          REL_JSON=$(curl -s --fail --max-time 30 "https://api.github.com/repos/LyraVoid/FinaSU/releases/latest" || true)
+          REL_URL=$(printf '%s' "$REL_JSON" | python3 -c "import json,sys; d=json.load(sys.stdin); print(next(a['browser_download_url'] for a in d.get('assets',[]) if a['name'].endswith('.apk')))" 2>/dev/null || true)
+          if [ -n "$REL_URL" ] && [ -f "$GITHUB_WORKSPACE/scripts/finasu_compat/extract_manager_cert.py" ]; then
+            curl -sL --fail --retry 3 --max-time 180 -o "$REL_APK" "$REL_URL"
+            CERT_INFO=$(python3 "$GITHUB_WORKSPACE/scripts/finasu_compat/extract_manager_cert.py" "$REL_APK" | head -n1)
+            KSU_CERT_SIZE=$(echo "$CERT_INFO" | awk '{print $1}')
+            KSU_CERT_HASH=$(echo "$CERT_INFO" | awk '{print $2}')
+            if [ -n "$KSU_CERT_SIZE" ] && [ -n "$KSU_CERT_HASH" ]; then
+              echo "Injecting FinaSU Manager cert: size=$KSU_CERT_SIZE hash=$KSU_CERT_HASH"
+              awk -v size="$KSU_CERT_SIZE" -v hash="$KSU_CERT_HASH" '
+                !done && /^ccflags-y \+= -DEXPECTED_HASH=/ {
+                  print
+                  print "KSU_EXPECTED_SIZE2 := " size
+                  print "KSU_EXPECTED_HASH2 := " hash
+                  print "KSU_SECOND_SIGNATURE_RELEASE := 1"
+                  done = 1
+                  next
+                }
+                { print }
+              ' "$GITHUB_WORKSPACE/KernelSU/kernel/Kbuild" > "$GITHUB_WORKSPACE/KernelSU/kernel/Kbuild.new" && \
+                mv "$GITHUB_WORKSPACE/KernelSU/kernel/Kbuild.new" "$GITHUB_WORKSPACE/KernelSU/kernel/Kbuild"
+            fi
+          fi
           DRIVER_DIR="$GITHUB_WORKSPACE/kernel_618/drivers"
           ln -sfn "$GITHUB_WORKSPACE/KernelSU/kernel" "$DRIVER_DIR/kernelsu"
           grep -q 'CONFIG_KSU' "$DRIVER_DIR/Makefile" || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> "$DRIVER_DIR/Makefile"
@@ -111,60 +136,84 @@ jobs:
           sed -i 's/static int xiaomi_touch_remove/static void xiaomi_touch_remove/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
           sed -i '4120,4135s/return 0;/return;/' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
           sed -i 's/strlcpy(/strscpy(/g; s/->master/->controller/g; s/SPI_MASTER_HALF_DUPLEX/SPI_CONTROLLER_HALF_DUPLEX/g' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
-          perl -0777 -pi -e 's/hrtimer_init\(([^,]+),\s*([^,]+),\s*([^)]+)\);\s*\n\s*\1->function\s*=\s*([^;]+);/hrtimer_setup($1, $4, $2, $3);/gs' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
+          sed -i 's/MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);/MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");/g' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
+          python3 -c '
+          import sys
+          p = sys.argv[1]
+          with open(p) as f: s = f.read()
+          old = "hrtimer_init(&ts->nvt_hrtimer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);\n\tts->nvt_hrtimer.function = nvt_hrtimer_callback;"
+          new = "hrtimer_setup(&ts->nvt_hrtimer, nvt_hrtimer_callback, CLOCK_MONOTONIC, HRTIMER_MODE_REL);"
+          assert old in s, "hrtimer_init pattern not found"
+          s = s.replace(old, new)
+          with open(p, "w") as f: f.write(s)
+          ' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
           sed -i 's/xiaomi_touch_dash/xiaomi_touch_chagall/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/Makefile
           sed -i 's/nt38771_touch_dash/nt38771_touch_chagall/g' xiaomi_dash/drivers/input/touchscreen/NT38771/Makefile
 
           echo "=== Building xiaomi_touch_chagall ==="
-          make -k -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+          make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch" \
+            KBUILD_EXTRA_SYMBOLS="$KDIR/Module.symvers" \
             CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON=m \
             EXTRA_CFLAGS="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -DCONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON_MODULE=1 -Wno-error -Wno-error=incompatible-function-pointer-types" \
-            -j"$(nproc)" modules || true
+            -j"$(nproc)" modules
 
           echo "=== Building nt38771_touch_chagall ==="
-          make -k -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+          make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/xiaomi_dash/drivers/input/touchscreen/NT38771" \
-            KBUILD_EXTRA_SYMBOLS="$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/Module.symvers" \
+            KBUILD_EXTRA_SYMBOLS="$KDIR/Module.symvers $PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/Module.symvers" \
             CONFIG_TOUCHSCREEN_NT38771=m \
-            EXTRA_CFLAGS="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -DCONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON_MODULE=1 -Wno-error -Wno-error=incompatible-function-pointer-types" \
-            -j"$(nproc)" modules || true
+            EXTRA_CFLAGS="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -I$KDIR/MTK_kernel_device_modules/drivers/gpu/drm/mediatek/mediatek_v2 -I$KDIR/MTK_kernel_device_modules/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -DCONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON_MODULE=1 -Wno-error -Wno-error=incompatible-function-pointer-types" \
+            -j"$(nproc)" modules
 
-          # 2. Chagall Display Panels (panel-p12a-36-02-0a-dsc-vdo & panel-p12a-42-02-0b-dsc-vdo)
-          echo "=== Building panel-p12a-36 & panel-p12a-42 ==="
-          printf 'obj-m := panel-p12a-36-02-0a-dsc-vdo.o panel-p12a-42-02-0b-dsc-vdo.o\n' > "$PWD/chagall_dev_mod/drivers/gpu/drm/panel/Kbuild"
-          make -k -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
-            M="$PWD/chagall_dev_mod/drivers/gpu/drm/panel" \
-            DEVICE_MODULES_PATH="$PWD/chagall_dev_mod" MTK_PLATFORM=mt6899 \
-            EXTRA_CFLAGS="-I$PWD/chagall_dev_mod/include -I$PWD/chagall_dev_mod/include/uapi -I$PWD/chagall_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/chagall_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -I$PWD/chagall_dev_mod/drivers/misc/mediatek/include -I$PWD/chagall_dev_mod/drivers/misc/mediatek/include/mt-plat -DCONFIG_MI_DISP=1 -Wno-error -Wno-error=incompatible-function-pointer-types" \
-            -j"$(nproc)" modules || true
+          # 2. Chagall Display Panels built directly against Artecxyz 6.18 MTK_kernel_device_modules headers & ABI
+          echo "=== Building panel-p12a-36 & panel-p12a-42 (against Artecxyz 6.18 DRM ABI) ==="
+          PANEL_DIR="$KDIR/MTK_kernel_device_modules/drivers/gpu/drm/panel_chagall"
+          mkdir -p "$PANEL_DIR/include"
+          cp -f "$PWD/chagall_dev_mod/drivers/gpu/drm/panel/panel-p12a-36-02-0a-dsc-vdo.c" "$PANEL_DIR/"
+          cp -f "$PWD/chagall_dev_mod/drivers/gpu/drm/panel/panel-p12a-42-02-0b-dsc-vdo.c" "$PANEL_DIR/"
+          cp -f "$PWD/chagall_dev_mod/drivers/gpu/drm/panel/include/panel-p12a-"*.h "$PANEL_DIR/include/"
+          printf 'obj-m := panel-p12a-36-02-0a-dsc-vdo.o panel-p12a-42-02-0b-dsc-vdo.o\n' > "$PANEL_DIR/Kbuild"
+          DM618="$KDIR/MTK_kernel_device_modules"
+          make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PANEL_DIR" \
+            DEVICE_MODULES_PATH="$DM618" MTK_PLATFORM=mt6899 \
+            KBUILD_EXTRA_SYMBOLS="$KDIR/Module.symvers" \
+            EXTRA_CFLAGS="-I$DM618/include -I$DM618/include/uapi -I$DM618/drivers/gpu/drm/mediatek/mediatek_v2 -I$DM618/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -I$DM618/drivers/misc/mediatek/mtk-interconnect -I$DM618/drivers/misc/mediatek/include -I$DM618/drivers/misc/mediatek/include/mt-plat -I$DM618/drivers/misc/mediatek/smi -I$DM618/drivers/misc/mediatek/mme -I$DM618/drivers/misc/mediatek/scp/include -I$DM618/drivers/leds -DCONFIG_MI_DISP=1 -Wno-error -Wno-error=incompatible-function-pointer-types" \
+            -j"$(nproc)" modules
 
           # 3. Speaker Amp (sia91xx + sia91xx_tuning)
           echo "=== Building sia91xx + sia91xx_tuning ==="
-          sed -i 's/\bGPIOF_DIR_IN\b/GPIOD_IN/g; s/\bSND_SOC_DAIFMT_CBS_CFS\b/SND_SOC_DAIFMT_CBC_CFC/g' "$PWD/chagall_dev_mod/sound/soc/codecs/sia91xx"/*.c 2>/dev/null || true
-          make -k -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+          sed -i 's/\bGPIOF_DIR_IN\b/GPIOD_IN/g; s/\bSND_SOC_DAIFMT_CBS_CFS\b/SND_SOC_DAIFMT_CBC_CFC/g' "$PWD/chagall_dev_mod/sound/soc/codecs/sia91xx"/*.c
+          make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/chagall_dev_mod/sound/soc/codecs/sia91xx" \
-            DEVICE_MODULES_PATH="$PWD/chagall_dev_mod" MTK_PLATFORM=mt6899 \
+            DEVICE_MODULES_PATH="$DM618" MTK_PLATFORM=mt6899 \
+            KBUILD_EXTRA_SYMBOLS="$KDIR/Module.symvers" \
             CONFIG_SND_SOC_SIA91XX=m \
-            EXTRA_CFLAGS="-I$PWD/chagall_dev_mod/include -Wno-error -Wno-error=incompatible-function-pointer-types" \
-            -j"$(nproc)" modules || true
+            EXTRA_CFLAGS="-I$DM618/include -Wno-error -Wno-error=incompatible-function-pointer-types" \
+            -j"$(nproc)" modules
 
           # 4. Fast Charger (sc8531_charger)
           echo "=== Building sc8531_charger ==="
-          SC_FILE=$(find "$PWD/chagall_dev_mod/drivers/power/supply" -name "*sc8531*.c" -exec basename {} \; | head -n 1)
-          if [ -n "$SC_FILE" ]; then
-            printf 'obj-m := %s\n' "${SC_FILE%.c}.o" > "$PWD/chagall_dev_mod/drivers/power/supply/Kbuild"
-            sed -i 's/\bGPIOF_DIR_IN\b/GPIOD_IN/g' "$PWD/chagall_dev_mod/drivers/power/supply/$SC_FILE" 2>/dev/null || true
-            make -k -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
-              M="$PWD/chagall_dev_mod/drivers/power/supply" \
-              DEVICE_MODULES_PATH="$PWD/chagall_dev_mod" MTK_PLATFORM=mt6899 \
-              EXTRA_CFLAGS="-I$PWD/chagall_dev_mod/include -I$PWD/chagall_dev_mod/drivers/misc/mediatek/include -I$PWD/chagall_dev_mod/drivers/misc/mediatek/include/mt-plat -I$PWD/chagall_dev_mod/drivers/misc/mediatek/typec/tcpc/inc -Wno-error -Wno-error=incompatible-function-pointer-types" \
-              -j"$(nproc)" modules || true
-          fi
+          SC_SRC="$PWD/chagall_dev_mod/drivers/power/supply/sc8531_charger.c"
+          printf 'obj-m := sc8531_charger.o\n' > "$PWD/chagall_dev_mod/drivers/power/supply/Kbuild"
+          sed -i 's/sc->psy_cfg\.of_node = sc->dev->of_node;/sc->psy_cfg.fwnode = dev_fwnode(sc->dev);/g' "$SC_SRC"
+          sed -i 's/devm_gpio_request(sc->dev, sc->irq_gpio, "sc853x,intr_gpio")/devm_gpio_request_one(sc->dev, sc->irq_gpio, GPIOF_IN, "sc853x,intr_gpio")/g' "$SC_SRC"
+          make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/chagall_dev_mod/drivers/power/supply" \
+            DEVICE_MODULES_PATH="$DM618" MTK_PLATFORM=mt6899 \
+            KBUILD_EXTRA_SYMBOLS="$KDIR/Module.symvers" \
+            EXTRA_CFLAGS="-I$DM618/include -I$PWD/chagall_dev_mod/drivers/power/supply -I$DM618/drivers/misc/mediatek/include -I$DM618/drivers/misc/mediatek/include/mt-plat -I$DM618/drivers/misc/mediatek/typec/tcpc/inc -Wno-error -Wno-error=incompatible-function-pointer-types" \
+            -j"$(nproc)" modules
 
-          find xiaomi_dash chagall_dev_mod -name "*.ko" -exec cp -f {} "$OUTDIR/" \;
-          echo "=== CHAGALL OVERLAY .KO BUILT ==="
-          ls -lh "$OUTDIR" || true
+          find "$PWD/xiaomi_dash" "$PANEL_DIR" "$PWD/chagall_dev_mod/sound/soc/codecs/sia91xx" "$PWD/chagall_dev_mod/drivers/power/supply" -name "*.ko" -exec cp -f {} "$OUTDIR/" \;
+          llvm-strip --strip-debug "$OUTDIR/"*.ko
+          echo "=== CHAGALL OVERLAY .KO BUILT (VERIFIED 7/7) ==="
+          ls -lh "$OUTDIR"
+          for req in xiaomi_touch_chagall.ko nt38771_touch_chagall.ko panel-p12a-36-02-0a-dsc-vdo.ko panel-p12a-42-02-0b-dsc-vdo.ko sia91xx.ko sia91xx_tuning.ko sc8531_charger.ko; do
+            test -f "$OUTDIR/$req" || { echo "::error::Missing required Chagall overlay module: $req"; exit 1; }
+            echo "VERIFIED OK: $req ($(modinfo -F vermagic "$OUTDIR/$req"))"
+          done
 
       - name: Summary
         run: |
