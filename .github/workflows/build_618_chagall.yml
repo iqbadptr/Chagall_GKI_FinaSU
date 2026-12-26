@@ -48,6 +48,7 @@ jobs:
       - name: Clone Artecxyz/kernel_common (Linux 6.18 LTS MT6899)
         run: |
           git clone --depth=1 https://github.com/Artecxyz/kernel_common.git kernel_618
+          sed -i 's/set -euo pipefail/set -eo pipefail/' kernel_618/build.sh
           git -C kernel_618 log -1 --oneline
 
       - name: Prepare Toolchains & Vendor Module Sources
