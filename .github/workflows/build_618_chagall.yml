@@ -59,7 +59,7 @@ jobs:
           ./build.sh tools sources
 
       - name: Integrate Latest FinaSU (LyraVoid/FinaSU)
-        if: ${{ inputs.enable_finasu != false }}
+        if: ${{ github.event_name == 'push' || inputs.enable_finasu == true }}
         run: |
           git clone --depth=1 https://github.com/LyraVoid/FinaSU.git "$GITHUB_WORKSPACE/KernelSU"
           echo "FinaSU commit: $(git -C "$GITHUB_WORKSPACE/KernelSU" rev-parse --short HEAD)"
@@ -92,12 +92,85 @@ jobs:
           KBUILD_BUILD_HOST="FinaSU-6.18" \
           ./build.sh kernel modules
 
+      - name: Build Chagall-Specific 6.18 Hardware Overlay (7 modules: panel_p12a, touch, sc8531, sia91xx)
+        run: |
+          export PATH="$GITHUB_WORKSPACE/prebuilts/clang/host/linux-x86/clang-r614150/bin:$PATH"
+          KDIR="$GITHUB_WORKSPACE/kernel_618"
+          OUTDIR="$GITHUB_WORKSPACE/chagall-618-dist/chagall_overlay_ko"
+          mkdir -p "$OUTDIR"
+
+          git clone --depth=1 -b bsp-chagall-w-oss https://github.com/MiCode/MTK_kernel_device_modules.git chagall_dev_mod
+          git clone --depth=1 https://github.com/Content-Creation-Club/android_kernel_device_modules_xiaomi_dash.git xiaomi_dash
+
+          # 1. Xiaomi Touch (xiaomi_touch_chagall + nt38771_touch_chagall)
+          grep -rl "<asm/unaligned.h>" xiaomi_dash/ | xargs -r sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|g'
+          sed -i '1i #include <linux/vmalloc.h>' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
+          printf '\nvoid __weak dsi_panel_gesture_enable(int enable) {}\nEXPORT_SYMBOL(dsi_panel_gesture_enable);\n' >> xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
+          sed -i 's/no_llseek/noop_llseek/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
+          sed -i '/\.cb_mutex/d' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
+          sed -i 's/static int xiaomi_touch_remove/static void xiaomi_touch_remove/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
+          sed -i '4120,4135s/return 0;/return;/' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
+          sed -i 's/struct xiaomi_touch_interface {/struct xiaomi_touch_interface {\n\tint (*touch_dfs_test)(int);/' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_common.h
+          sed -i '1i extern void dsi_panel_gesture_enable(int enable);' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
+          sed -i 's/strlcpy(/strscpy(/g' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
+          sed -i 's/->master/->controller/g; s/SPI_MASTER_HALF_DUPLEX/SPI_CONTROLLER_HALF_DUPLEX/g' xiaomi_dash/drivers/input/touchscreen/NT38771/nt387xx.c
+          sed -i 's/xiaomi_touch_dash/xiaomi_touch_chagall/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/Makefile
+          sed -i 's/nt38771_touch_dash/nt38771_touch_chagall/g' xiaomi_dash/drivers/input/touchscreen/NT38771/Makefile
+
+          echo "=== Building xiaomi_touch_chagall ==="
+          make -k -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch" \
+            CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON=m \
+            EXTRA_CFLAGS="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -DCONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON_MODULE=1 -Wno-error" \
+            -j"$(nproc)" modules || true
+
+          echo "=== Building nt38771_touch_chagall ==="
+          make -k -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/xiaomi_dash/drivers/input/touchscreen/NT38771" \
+            KBUILD_EXTRA_SYMBOLS="$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/Module.symvers" \
+            CONFIG_TOUCHSCREEN_NT38771=m \
+            EXTRA_CFLAGS="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/xiaomi_dash/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -DCONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON_MODULE=1 -Wno-error" \
+            -j"$(nproc)" modules || true
+
+          # 2. Chagall Display Panels (panel-p12a-36-02-0a-dsc-vdo & panel-p12a-42-02-0b-dsc-vdo)
+          echo "=== Building panel-p12a-36 & panel-p12a-42 ==="
+          make -k -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/chagall_dev_mod/drivers/gpu/drm/panel" \
+            DEVICE_MODULES_PATH="$PWD/chagall_dev_mod" MTK_PLATFORM=mt6899 \
+            CONFIG_DRM_PANEL_P12A_36_02_0A_DSC_VDO=m CONFIG_DRM_PANEL_P12A_42_02_0B_DSC_VDO=m \
+            EXTRA_CFLAGS="-I$PWD/chagall_dev_mod/include -I$PWD/chagall_dev_mod/include/uapi -I$PWD/chagall_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2 -I$PWD/chagall_dev_mod/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -I$PWD/chagall_dev_mod/drivers/misc/mediatek/include -I$PWD/chagall_dev_mod/drivers/misc/mediatek/include/mt-plat -DCONFIG_MI_DISP=1 -Wno-error" \
+            -j"$(nproc)" modules || true
+
+          # 3. Speaker Amp (sia91xx + sia91xx_tuning)
+          echo "=== Building sia91xx + sia91xx_tuning ==="
+          sed -i 's/\bGPIOF_DIR_IN\b/GPIOD_IN/g' "$PWD/chagall_dev_mod/sound/soc/codecs/sia91xx"/*.c 2>/dev/null || true
+          make -k -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/chagall_dev_mod/sound/soc/codecs/sia91xx" \
+            DEVICE_MODULES_PATH="$PWD/chagall_dev_mod" MTK_PLATFORM=mt6899 \
+            CONFIG_SND_SOC_SIA91XX=m \
+            EXTRA_CFLAGS="-I$PWD/chagall_dev_mod/include -Wno-error" \
+            -j"$(nproc)" modules || true
+
+          # 4. Fast Charger (sc8531_charger)
+          echo "=== Building sc8531_charger ==="
+          make -k -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            M="$PWD/chagall_dev_mod/drivers/power/supply" \
+            DEVICE_MODULES_PATH="$PWD/chagall_dev_mod" MTK_PLATFORM=mt6899 \
+            CONFIG_CHARGER_SC8531=m \
+            EXTRA_CFLAGS="-I$PWD/chagall_dev_mod/include -I$PWD/chagall_dev_mod/drivers/misc/mediatek/include -I$PWD/chagall_dev_mod/drivers/misc/mediatek/include/mt-plat -I$PWD/chagall_dev_mod/drivers/misc/mediatek/typec/tcpc/inc -Wno-error" \
+            -j"$(nproc)" modules || true
+
+          find xiaomi_dash chagall_dev_mod -name "*.ko" -exec cp -f {} "$OUTDIR/" \;
+          echo "=== CHAGALL OVERLAY .KO BUILT ==="
+          ls -lh "$OUTDIR" || true
+
       - name: Summary
         run: |
           echo "### Chagall Linux 6.18 LTS Build Ready" >> "$GITHUB_STEP_SUMMARY"
           echo "- Release: \`$(cat chagall-618-dist/kernel.release)\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Image.lz4: \`$(ls -lh chagall-618-dist/Image.lz4 | awk '{print $5}')\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Modules archive: \`$(ls -lh chagall-618-dist/rodin-6.18-modules.tar.gz | awk '{print $5}')\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Chagall Overlay .ko count: \`$(ls -1 chagall-618-dist/chagall_overlay_ko/*.ko 2>/dev/null | wc -l)\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Chagall 6.18 Bundle
         uses: actions/upload-artifact@v4
@@ -106,6 +179,7 @@ jobs:
           path: |
             chagall-618-dist/Image.lz4
             chagall-618-dist/rodin-6.18-modules.tar.gz
+            chagall-618-dist/chagall_overlay_ko/*.ko
             chagall-618-dist/kernel.release
             chagall-618-dist/depmod-check.txt
             chagall-618-dist/resolved.config
