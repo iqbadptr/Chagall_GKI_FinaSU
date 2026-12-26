@@ -130,7 +130,7 @@ jobs:
           # 1. Xiaomi Touch (xiaomi_touch_chagall + nt38771_touch_chagall)
           grep -rl "<asm/unaligned.h>" xiaomi_dash/ | xargs -r sed -i 's|<asm/unaligned.h>|<linux/unaligned.h>|g'
           sed -i '1i #include <linux/vmalloc.h>' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
-          printf '\nvoid __weak dsi_panel_gesture_enable(int enable) {}\nEXPORT_SYMBOL(dsi_panel_gesture_enable);\n' >> xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
+          printf '\nvoid __weak dsi_panel_gesture_enable(int enable) {}\nEXPORT_SYMBOL(dsi_panel_gesture_enable);\nint __weak nvt_ts_display_esd_flag = 0;\nEXPORT_SYMBOL(nvt_ts_display_esd_flag);\n' >> xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
           sed -i 's/no_llseek/noop_llseek/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
           sed -i '/\.cb_mutex/d' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
           sed -i 's/static int xiaomi_touch_remove/static void xiaomi_touch_remove/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/xiaomi_touch_core.c
