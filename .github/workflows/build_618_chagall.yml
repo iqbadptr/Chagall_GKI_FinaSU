@@ -92,7 +92,7 @@ jobs:
           KBUILD_BUILD_HOST="FinaSU-6.18" \
           ./build.sh kernel modules
 
-      - name: Build Chagall-Specific 6.18 Hardware Overlay (7 modules: panel_p12a, touch, sc8531, sia91xx)
+      - name: Build Chagall-Specific 6.18 Hardware Overlay (panel_p12a, touch, sc8531, sia91xx)
         run: |
           export PATH="$GITHUB_WORKSPACE/prebuilts/clang/host/linux-x86/clang-r614150/bin:$PATH"
           KDIR="$GITHUB_WORKSPACE/kernel_618"
