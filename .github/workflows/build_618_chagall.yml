@@ -1,0 +1,111 @@
+name: Chagall (MT6899) - Linux 6.18 LTS (Artecxyz Base + FinaSU)
+
+on:
+  push:
+    branches:
+      - exp-6.18
+  workflow_dispatch:
+    inputs:
+      enable_finasu:
+        description: "Integrate latest LyraVoid/FinaSU (KernelSU)"
+        type: boolean
+        default: true
+      enable_susfs:
+        description: "Attempt SUSFS patch (note: upstream susfs4ksu has no official 6.18 branch yet)"
+        type: boolean
+        default: false
+
+jobs:
+  build-618-chagall:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Free Disk Space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Install Host Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential flex bison bc kmod libelf-dev libdw-dev \
+            libssl-dev zlib1g-dev pkg-config dwarves cpio lz4 zip unzip \
+            python3 perl git curl
+
+      - name: Checkout Workflow Repo
+        uses: actions/checkout@v4
+
+      - name: Cache Artecxyz 6.18 Toolchains (Clang r614150 + Rust 1.98.1 + bindgen)
+        uses: actions/cache@v4
+        with:
+          path: |
+            prebuilts
+            ~/.cargo/bin/bindgen
+          key: artecxyz-618-tools-r614150-rust1981-v1
+
+      - name: Clone Artecxyz/kernel_common (Linux 6.18 LTS MT6899)
+        run: |
+          git clone --depth=1 https://github.com/Artecxyz/kernel_common.git kernel_618
+          git -C kernel_618 log -1 --oneline
+
+      - name: Prepare Toolchains & Vendor Module Sources
+        run: |
+          cd kernel_618
+          PREBUILTS_DIR="$GITHUB_WORKSPACE/prebuilts" \
+          DIST_DIR="$GITHUB_WORKSPACE/chagall-618-dist" \
+          ./build.sh tools sources
+
+      - name: Integrate Latest FinaSU (LyraVoid/FinaSU)
+        if: ${{ inputs.enable_finasu != false }}
+        run: |
+          git clone --depth=1 https://github.com/LyraVoid/FinaSU.git "$GITHUB_WORKSPACE/KernelSU"
+          echo "FinaSU commit: $(git -C "$GITHUB_WORKSPACE/KernelSU" rev-parse --short HEAD)"
+          DRIVER_DIR="$GITHUB_WORKSPACE/kernel_618/drivers"
+          ln -sfn "$GITHUB_WORKSPACE/KernelSU/kernel" "$DRIVER_DIR/kernelsu"
+          grep -q 'CONFIG_KSU' "$DRIVER_DIR/Makefile" || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> "$DRIVER_DIR/Makefile"
+          if ! grep -q 'source "drivers/kernelsu/Kconfig"' "$DRIVER_DIR/Kconfig"; then
+            sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' "$DRIVER_DIR/Kconfig"
+          fi
+          grep -q '^CONFIG_KSU=y' "$GITHUB_WORKSPACE/kernel_618/arch/arm64/configs/gki_defconfig" || \
+            echo 'CONFIG_KSU=y' >> "$GITHUB_WORKSPACE/kernel_618/arch/arm64/configs/gki_defconfig"
+
+      - name: Optional SUSFS Patch (Experimental on 6.18)
+        if: ${{ inputs.enable_susfs == true }}
+        run: |
+          git clone --depth=1 -b gki-android16-6.12 https://gitlab.com/simonpunk/susfs4ksu.git "$GITHUB_WORKSPACE/susfs4ksu"
+          cp -r "$GITHUB_WORKSPACE/susfs4ksu/kernel_patches/fs/"* "$GITHUB_WORKSPACE/kernel_618/fs/"
+          cp -r "$GITHUB_WORKSPACE/susfs4ksu/kernel_patches/include/linux/"* "$GITHUB_WORKSPACE/kernel_618/include/linux/"
+          cd "$GITHUB_WORKSPACE/kernel_618"
+          PATCH_FILE=$(ls "$GITHUB_WORKSPACE/susfs4ksu/kernel_patches/50_add_susfs_in_gki-android16-6.12"*.patch | head -n 1)
+          patch -p1 --fuzz=3 --forward < "$PATCH_FILE" || echo "::warning::SUSFS 6.12 patch had hunks that need manual 6.18 port"
+          echo 'CONFIG_KSU_SUSFS=y' >> arch/arm64/configs/gki_defconfig
+
+      - name: Build Linux 6.18 Kernel + All MT6899 Loadable Modules
+        run: |
+          cd kernel_618
+          PREBUILTS_DIR="$GITHUB_WORKSPACE/prebuilts" \
+          DIST_DIR="$GITHUB_WORKSPACE/chagall-618-dist" \
+          KBUILD_BUILD_USER="Chagall" \
+          KBUILD_BUILD_HOST="FinaSU-6.18" \
+          ./build.sh kernel modules
+
+      - name: Summary
+        run: |
+          echo "### Chagall Linux 6.18 LTS Build Ready" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Release: \`$(cat chagall-618-dist/kernel.release)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Image.lz4: \`$(ls -lh chagall-618-dist/Image.lz4 | awk '{print $5}')\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Modules archive: \`$(ls -lh chagall-618-dist/rodin-6.18-modules.tar.gz | awk '{print $5}')\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Chagall 6.18 Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: chagall-618-finasu-bundle
+          path: |
+            chagall-618-dist/Image.lz4
+            chagall-618-dist/rodin-6.18-modules.tar.gz
+            chagall-618-dist/kernel.release
+            chagall-618-dist/depmod-check.txt
+            chagall-618-dist/resolved.config
+          retention-days: 7
