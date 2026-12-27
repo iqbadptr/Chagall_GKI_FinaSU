@@ -193,6 +193,7 @@ jobs:
               with open(p2, "w") as f: f.write(s2)
           ' "$DM618/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp/mi_dsi_panel.h" "$DM618/drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.h"
           sed -i '/\.get_ic_type\s*=/d; /\.set_dynamic_elvss_level\s*=/d' "$PANEL_DIR"/panel-p12a-*.c
+          sed -i 's/extern struct mtk_dsi \* mi_get_primary_dsi_display(void);/static struct mtk_dsi *mi_get_primary_dsi_display(void) { return NULL; }/g' "$PANEL_DIR"/panel-p12a-*.c
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PANEL_DIR" \
             DEVICE_MODULES_PATH="$DM618" MTK_PLATFORM=mt6899 \
