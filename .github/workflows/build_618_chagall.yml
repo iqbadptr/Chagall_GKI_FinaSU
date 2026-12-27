@@ -171,9 +171,20 @@ jobs:
           mkdir -p "$PANEL_DIR/include"
           cp -f "$PWD/chagall_dev_mod/drivers/gpu/drm/panel/panel-p12a-36-02-0a-dsc-vdo.c" "$PANEL_DIR/"
           cp -f "$PWD/chagall_dev_mod/drivers/gpu/drm/panel/panel-p12a-42-02-0b-dsc-vdo.c" "$PANEL_DIR/"
-          cp -f "$PWD/chagall_dev_mod/drivers/gpu/drm/panel/include/panel-p12a-"*.h "$PANEL_DIR/include/"
+          cp -f "$PWD/chagall_dev_mod/drivers/gpu/drm/panel/include/"*p12a* "$PANEL_DIR/include/"
           printf 'obj-m := panel-p12a-36-02-0a-dsc-vdo.o panel-p12a-42-02-0b-dsc-vdo.o\n' > "$PANEL_DIR/Kbuild"
           DM618="$KDIR/MTK_kernel_device_modules"
+          python3 -c '
+          import sys
+          p = sys.argv[1]
+          with open(p) as f: s = f.read()
+          if "is_tddi_flag" not in s:
+              idx = s.find("struct mi_dsi_panel_cfg {")
+              end = s.find("};", idx)
+              extra = "\tbool is_tddi_flag;\n\tbool tddi_gesture_flag;\n\tbool panel_dead_flag;\n\tvoid (*mi_display_gesture_cb)(int);\n"
+              s = s[:end] + extra + s[end:]
+              with open(p, "w") as f: f.write(s)
+          ' "$DM618/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp/mi_dsi_panel.h"
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PANEL_DIR" \
             DEVICE_MODULES_PATH="$DM618" MTK_PLATFORM=mt6899 \
