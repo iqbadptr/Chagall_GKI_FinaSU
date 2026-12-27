@@ -111,6 +111,8 @@ jobs:
       - name: Build Linux 6.18 Kernel + All MT6899 Loadable Modules
         run: |
           cd kernel_618
+          sed -i '/CONFIG_UBSAN_TRAP/d; /CONFIG_PANIC_ON_OOPS/d' arch/arm64/configs/gki_defconfig
+          printf '\n# CONFIG_UBSAN_TRAP is not set\n# CONFIG_PANIC_ON_OOPS is not set\n' >> arch/arm64/configs/gki_defconfig
           PREBUILTS_DIR="$GITHUB_WORKSPACE/prebuilts" \
           DIST_DIR="$GITHUB_WORKSPACE/chagall-618-dist" \
           KBUILD_BUILD_USER="Chagall" \
