@@ -216,6 +216,7 @@ jobs:
           printf 'obj-m := sc8531_charger.o\n' > "$PWD/chagall_dev_mod/drivers/power/supply/Kbuild"
           sed -i 's/sc->psy_cfg\.of_node = sc->dev->of_node;/sc->psy_cfg.fwnode = dev_fwnode(sc->dev);/g' "$SC_SRC"
           sed -i 's/devm_gpio_request(sc->dev, sc->irq_gpio, "sc853x,intr_gpio")/devm_gpio_request_one(sc->dev, sc->irq_gpio, GPIOF_IN, "sc853x,intr_gpio")/g' "$SC_SRC"
+          sed -i 's/\bmca_log_err(/pr_err(/g; s/\bmca_log_info(/pr_info(/g; s/\bmca_log_debug(/pr_debug(/g' "$SC_SRC"
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/chagall_dev_mod/drivers/power/supply" \
             DEVICE_MODULES_PATH="$DM618" MTK_PLATFORM=mt6899 \
