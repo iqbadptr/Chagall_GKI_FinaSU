@@ -192,12 +192,12 @@ EOF
 fi
 
 # ==============================================================================
-# 2. BORE CPU Scheduler v7.0.6 (Backported to Android 6.6, Zero-Byte-Shift KMI-safe)
+# 2. BORE CPU Scheduler v7.1.0r2 (Backported to Android 6.6, Zero-Byte-Shift KMI-safe)
 # ==============================================================================
 if [ "$USE_BORE" = "true" ]; then
-  echo "=== [2/3] Applying BORE Scheduler v7.0.6 (Android 6.6, KMI-safe) ==="
-  BORE_P="$LOG_DIR/0001-bore-7.0.6.patch"
-  curl -fsSL "https://raw.githubusercontent.com/firelzrd/bore-scheduler/main/patches/stable/0001-linux6.12.37-bore-7.0.6.patch" -o "$BORE_P"
+  echo "=== [2/3] Applying BORE Scheduler v7.1.0r2 (Android 6.6, KMI-safe) ==="
+  BORE_P="$LOG_DIR/0001-bore-7.1.0r2.patch"
+  curl -fsSL "https://raw.githubusercontent.com/firelzrd/bore-scheduler/main/patches/testing/0001-linux6.12.37-bore-7.1.0r2.patch" -o "$BORE_P"
 
   if python3 - "$COMMON_DIR" "$BORE_P" > "$LOG_DIR/bore.log" 2>&1 << 'PYEOF'
 import sys, os, re
@@ -232,15 +232,44 @@ os.makedirs(os.path.dirname(bore_h_path), exist_ok=True)
 open(bore_h_path, "w", encoding="utf-8").write(bore_h)
 
 bore_c = extract_new_file(raw, "kernel/sched/bore.c")
+# 0) Explicitly include <linux/cgroup.h> for cgroup_task_frozen() on Linux 6.6
+assert "#include <linux/cpuset.h>" in bore_c, "cpuset.h include anchor not found in bore.c"
+bore_c = bore_c.replace(
+    "#include <linux/cpuset.h>",
+    "#include <linux/cpuset.h>\n#include <linux/cgroup.h>",
+    1,
+)
 # 1) Linux 6.6 ctl_table handler signature (no const)
 bore_c = bore_c.replace("const struct ctl_table *table", "struct ctl_table *table")
+# 1B) Linux 6.6 does not define DEQUEUE_DELAYED (introduced in 6.12 EEVDF)
+old_deq_macro = """#ifdef DEQUEUE_THROTTLE
+#define BORE_DEQUEUE_AWAKE\t(DEQUEUE_DELAYED | DEQUEUE_THROTTLE)
+#else
+#define BORE_DEQUEUE_AWAKE\tDEQUEUE_DELAYED
+#endif"""
+new_deq_macro = """#ifdef DEQUEUE_DELAYED
+#ifdef DEQUEUE_THROTTLE
+#define BORE_DEQUEUE_AWAKE\t(DEQUEUE_DELAYED | DEQUEUE_THROTTLE)
+#else
+#define BORE_DEQUEUE_AWAKE\tDEQUEUE_DELAYED
+#endif
+#else
+#ifdef DEQUEUE_THROTTLE
+#define BORE_DEQUEUE_AWAKE\tDEQUEUE_THROTTLE
+#else
+#define BORE_DEQUEUE_AWAKE\t0
+#endif
+#endif"""
+assert old_deq_macro in bore_c, "BORE_DEQUEUE_AWAKE macro not found in bore.c"
+bore_c = bore_c.replace(old_deq_macro, new_deq_macro, 1)
+
 # 2) Linux 6.6 locking: replace scoped_guard(write_lock_irq, &tasklist_lock) with classic write_lock_irq/unlock
 old_guard = """\tscoped_guard(write_lock_irq, &tasklist_lock)
 \tfor_each_process_thread(process, task) {
 \t\tif (!task_is_bore_eligible(task)) continue;
 \t\trq = task_rq_lock(task, &rf);
 \t\tupdate_rq_clock(rq);
-\t\treweight_task_by_prio(task, effective_prio_bore(task));
+\t\treweight_task_by_prio(task, bore_prio(task));
 \t\ttask_rq_unlock(rq, task, &rf);
 \t}"""
 new_guard = """\twrite_lock_irq(&tasklist_lock);
@@ -248,7 +277,7 @@ new_guard = """\twrite_lock_irq(&tasklist_lock);
 \t\tif (!task_is_bore_eligible(task)) continue;
 \t\trq = task_rq_lock(task, &rf);
 \t\tupdate_rq_clock(rq);
-\t\treweight_task_by_prio(task, effective_prio_bore(task));
+\t\treweight_task_by_prio(task, bore_prio(task));
 \t\ttask_rq_unlock(rq, task, &rf);
 \t}
 \twrite_unlock_irq(&tasklist_lock);"""
@@ -276,7 +305,7 @@ bore_c = bore_c.replace(
     1,
 )
 open(os.path.join(cdir, "kernel/sched/bore.c"), "w", encoding="utf-8").write(bore_c)
-print("BORE v7.0.6: extracted & adapted bore.h and bore.c for Linux 6.6")
+print("BORE v7.1.0r2: extracted & adapted bore.h and bore.c for Linux 6.6")
 
 # ------------------------------------------------------------------
 # B) include/linux/sched.h (ZERO-BYTE-SHIFT KMI-SAFE!)
@@ -301,7 +330,7 @@ struct bore_bc {
 
 struct bore_ctx {
 \tu64\t\t\t\tburst_time;
-\tu64\t\t\t\tcredit_sleep;
+\tu64\t\t\t\tsleep_start;
 \tu16\t\t\t\tprev_penalty;
 \tu16\t\t\t\tcurr_penalty;
 \tu16\t\t\t\tpenalty;
@@ -345,7 +374,7 @@ ts_kabi_new = """#if defined(CONFIG_SCHED_BORE) && !defined(__GENKSYMS__)
 assert ts_kabi_old in sh, "ANDROID_KABI_RESERVE(3..7) not found in struct task_struct"
 sh = sh.replace(ts_kabi_old, ts_kabi_new, 1)
 open(sh_path, "w", encoding="utf-8").write(sh)
-print("BORE v7.0.6: patched include/linux/sched.h (0-byte shift, sched_entity untouched!)")
+print("BORE v7.1.0r2: patched include/linux/sched.h (0-byte shift, sched_entity untouched!)")
 
 # ------------------------------------------------------------------
 # C) init/Kconfig & kernel/Kconfig.hz
@@ -357,7 +386,7 @@ if "config SCHED_BORE" not in ik:
 \tbool "Burst-Oriented Response Enhancer"
 \tdefault y
 \thelp
-\t  Burst-Oriented Response Enhancer (BORE) v7.0.6 CPU scheduler
+\t  Burst-Oriented Response Enhancer (BORE) v7.1.0 CPU scheduler
 \t  modification for improved interactive and gaming responsiveness.
 
 """
@@ -397,7 +426,7 @@ if "linux/sched/bore.h" not in fk:
         1,
     )
     old_fk1 = "\tp->start_boottime = ktime_get_boottime_ns();"
-    new_fk1 = old_fk1 + "\n\n#ifdef CONFIG_SCHED_BORE\n\tif (likely(p->pid))\n\t\ttask_fork_bore(p, current, clone_flags, p->start_time);\n#endif /* CONFIG_SCHED_BORE */"
+    new_fk1 = old_fk1 + "\n\n#ifdef CONFIG_SCHED_BORE\n\tif (likely(p->pid))\n\t\tbore_fork(p, current, clone_flags, p->start_time);\n#endif /* CONFIG_SCHED_BORE */"
     assert old_fk1 in fk, "start_boottime anchor not found in kernel/fork.c"
     fk = fk.replace(old_fk1, new_fk1, 1)
 
@@ -408,11 +437,11 @@ if "linux/sched/bore.h" not in fk:
     open(fk_path, "w", encoding="utf-8").write(fk)
 
 # ------------------------------------------------------------------
-# E) kernel/futex/waitwake.c (BORE v7.0.6 Futex Wakeup Boost)
+# E) kernel/futex/waitwake.c (BORE v7.1.0 Futex Wakeup Boost)
 # ------------------------------------------------------------------
 fw_path = os.path.join(cdir, "kernel/futex/waitwake.c")
 fw = open(fw_path, encoding="utf-8").read()
-if "futex_waiting" not in fw:
+if "bore_futex_wait" not in fw:
     assert '#include "futex.h"' in fw, "futex.h include not found"
     fw = fw.replace(
         '#include "futex.h"',
@@ -428,16 +457,16 @@ if "futex_waiting" not in fw:
         new_fw = (
             m_fw.group(1)
             + "#ifdef CONFIG_SCHED_BORE\n"
-            + f"{ind}current->bore.futex_waiting = true;\n"
+            + f"{ind}bore_futex_wait(true);\n"
             + "#endif /* CONFIG_SCHED_BORE */\n"
             + f"{ind}{m_fw.group(3)}\n"
             + "#ifdef CONFIG_SCHED_BORE\n"
-            + f"{ind}current->bore.futex_waiting = false;\n"
+            + f"{ind}bore_futex_wait(false);\n"
             + "#endif /* CONFIG_SCHED_BORE */"
         )
         fw = fw[:m_fw.start()] + new_fw + fw[m_fw.end():]
         open(fw_path, "w", encoding="utf-8").write(fw)
-        print("BORE v7.0.6: patched futex/waitwake.c (Android 6.6 vendor-hook block)")
+        print("BORE v7.1.0r2: patched futex/waitwake.c (Android 6.6 vendor-hook block)")
     else:
         m_fw2 = re.search(
             r'(if \(!timeout \|\| timeout->task\)\s*\n)(\s*)(freezable_schedule\(\);|schedule\(\);)',
@@ -450,18 +479,18 @@ if "futex_waiting" not in fw:
             m_fw2.group(1)
             + "#ifdef CONFIG_SCHED_BORE\n"
             + f"{ind[:-1] if ind.endswith(chr(9)) else ind}{{\n"
-            + f"{ind}current->bore.futex_waiting = true;\n"
+            + f"{ind}bore_futex_wait(true);\n"
             + "#endif /* CONFIG_SCHED_BORE */\n"
             + f"{ind}{sched_call}\n"
             + "#ifdef CONFIG_SCHED_BORE\n"
-            + f"{ind}current->bore.futex_waiting = false;\n"
+            + f"{ind}bore_futex_wait(false);\n"
             + f"{ind[:-1] if ind.endswith(chr(9)) else ind}}}\n"
             + "#endif /* CONFIG_SCHED_BORE */"
         )
         fw = fw[:m_fw2.start()] + new_fw + fw[m_fw2.end():]
         open(fw_path, "w", encoding="utf-8").write(fw)
-        print(f"BORE v7.0.6: patched futex/waitwake.c ({sched_call})")
-print("BORE v7.0.6: patched Kconfig, exit.c, fork.c, futex/waitwake.c")
+        print(f"BORE v7.1.0r2: patched futex/waitwake.c ({sched_call})")
+print("BORE v7.1.0r2: patched Kconfig, exit.c, fork.c, futex/waitwake.c")
 
 # ------------------------------------------------------------------
 # F) kernel/sched/Makefile, build_utility.c, core.c, sched.h
@@ -495,7 +524,7 @@ if "linux/sched/bore.h" not in sc:
     new_slw = """void set_load_weight(struct task_struct *p, bool update_load)
 {
 #ifdef CONFIG_SCHED_BORE
-\tint prio = effective_prio_bore(p);
+\tint prio = bore_prio(p);
 #else /* !CONFIG_SCHED_BORE */
 \tint prio = p->static_prio - MAX_RT_PRIO;
 #endif /* CONFIG_SCHED_BORE */"""
@@ -504,7 +533,7 @@ if "linux/sched/bore.h" not in sc:
 
     old_slw_w = "\t\tload->weight = scale_load(sched_prio_to_weight[prio]);\n\t\tload->inv_weight = sched_prio_to_wmult[prio];"
     new_slw_w = """#ifdef CONFIG_SCHED_BORE
-\t\tload_weight_of_prio_bore(prio, load);
+\t\tbore_load_weight(prio, load);
 #else /* !CONFIG_SCHED_BORE */
 \t\tload->weight = scale_load(sched_prio_to_weight[prio]);
 \t\tload->inv_weight = sched_prio_to_wmult[prio];
@@ -513,7 +542,7 @@ if "linux/sched/bore.h" not in sc:
     sc = sc.replace(old_slw_w, new_slw_w, 1)
 
     old_si = "\twait_bit_init();"
-    new_si = "#ifdef CONFIG_SCHED_BORE\n\tsched_init_bore();\n#endif /* CONFIG_SCHED_BORE */\n\n\twait_bit_init();"
+    new_si = "#ifdef CONFIG_SCHED_BORE\n\tbore_init();\n#endif /* CONFIG_SCHED_BORE */\n\n\twait_bit_init();"
     assert old_si in sc, "wait_bit_init() anchor not found in core.c"
     sc = sc.replace(old_si, new_si, 1)
     open(sc_path, "w", encoding="utf-8").write(sc)
@@ -531,7 +560,7 @@ if "sched_update_min_base_slice" not in sch:
     assert old_s2 in sch, "sysctl_sched_base_slice decl not found in sched.h"
     sch = sch.replace(old_s2, new_s2, 1)
     open(sch_path, "w", encoding="utf-8").write(sch)
-# Expose set_load_weight for BORE v7.0.6 switched_to_fair() (static in 6.6, extern in 6.12)
+# Expose set_load_weight for BORE v7.1.0 bore_switched_to_fair() (static in 6.6, extern in 6.12)
 cp_slw = os.path.join(cdir, "kernel/sched/core.c")
 core_txt = open(cp_slw, encoding="utf-8").read()
 if "static void set_load_weight(struct task_struct *p, bool update_load)" in core_txt:
@@ -551,7 +580,7 @@ if "extern void set_load_weight(struct task_struct *p, bool update_load);" not i
     )
     open(sp_slw, "w", encoding="utf-8").write(sh_txt)
 
-print("BORE v7.0.6: patched Makefile, build_utility.c, core.c, sched.h")
+print("BORE v7.1.0r2: patched Makefile, build_utility.c, core.c, sched.h")
 
 # ------------------------------------------------------------------
 # G) kernel/sched/debug.c
@@ -629,10 +658,10 @@ DEFINE_SYSCTL_SCHED_FUNC(min_base_slice, min_base_slice)
     if old_d3 in dbg:
         dbg = dbg.replace(old_d3, new_d3, 1)
     open(dbg_path, "w", encoding="utf-8").write(dbg)
-print("BORE v7.0.6: patched kernel/sched/debug.c")
+print("BORE v7.1.0r2: patched kernel/sched/debug.c")
 
 # ------------------------------------------------------------------
-# H) kernel/sched/fair.c (Android 6.6 EEVDF + BORE v7.0.6)
+# H) kernel/sched/fair.c (Android 6.6 EEVDF + BORE v7.1.0r2)
 # ------------------------------------------------------------------
 fp = os.path.join(cdir, "kernel/sched/fair.c")
 fair = open(fp, encoding="utf-8").read()
@@ -691,14 +720,14 @@ new_el = old_el + "\n#ifdef CONFIG_SCHED_BORE\n\tif (static_branch_likely(&sched
 assert old_el in fair, "entity_lag limit line not found in fair.c"
 fair = fair.replace(old_el, new_el, 1)
 
-# 5B) pick_eevdf(): BORE v7.0.6 RUN_TO_PARITY protect_slice_lv condition
+# 5B) pick_eevdf(): BORE v7.1.0 RUN_TO_PARITY protect_slice_lv condition
 old_rtp = "\tif (sched_feat(RUN_TO_PARITY) && curr && curr->vlag == curr->deadline)\n\t\treturn curr;"
 new_rtp = """\tif (sched_feat(RUN_TO_PARITY) && curr && curr->vlag == curr->deadline) {
 #ifdef CONFIG_SCHED_BORE
 \t\tif (static_branch_likely(&sched_bore_key)) {
 \t\t\tif ((static_branch_likely(&sched_burst_protect_slice_cond_key) ||
 \t\t\t     static_branch_unlikely(&sched_burst_protect_slice_prefer_key)) &&
-\t\t\t    (!entity_is_task(curr) || !task_of(curr)->bore.futex_waiting))
+\t\t\t    (!entity_is_task(curr) || !bore_futex_waiting(task_of(curr))))
 \t\t\t\treturn curr;
 \t\t} else
 #endif /* CONFIG_SCHED_BORE */
@@ -730,13 +759,13 @@ m_sus = re.search(r'(int sched_update_scaling\(void\)\n\{.*?\n\})', fair, re.DOT
 assert m_sus, "sched_update_scaling() not found in fair.c"
 fair = fair[:m_sus.start()] + "#if !defined(CONFIG_SCHED_BORE)\n" + m_sus.group(1) + "\n#endif /* CONFIG_SCHED_BORE */" + fair[m_sus.end():]
 
-# 7) update_curr(): call update_curr_bore(curtask, delta_exec)
+# 7) update_curr(): call bore_run(curtask, delta_exec)
 m_uc = re.search(r'(if \(entity_is_task\(curr\)\) \{\n\t\tstruct task_struct \*(\w+) = task_of\(curr\);)', fair)
 assert m_uc, "update_curr entity_is_task block not found in fair.c"
 tvar = m_uc.group(2)
-fair = fair[:m_uc.end()] + f"\n\n#ifdef CONFIG_SCHED_BORE\n\t\tupdate_curr_bore({tvar}, delta_exec);\n#endif /* CONFIG_SCHED_BORE */" + fair[m_uc.end():]
+fair = fair[:m_uc.end()] + f"\n\n#ifdef CONFIG_SCHED_BORE\n\t\tbore_run({tvar}, delta_exec);\n#endif /* CONFIG_SCHED_BORE */" + fair[m_uc.end():]
 
-# 8) Export reweight_entity() for bore.c & route reweight_task() through load_weight_of_prio_bore() (prio 0..46 safe!)
+# 8) Export reweight_entity() for bore.c & route reweight_task() through bore_load_weight() (prio 0..46 safe!)
 assert "static void reweight_entity(" in fair, "static void reweight_entity not found in fair.c"
 fair = fair.replace("static void reweight_entity(", "void reweight_entity(", 1)
 
@@ -747,7 +776,7 @@ old_rwt = """\tunsigned long weight = scale_load(sched_prio_to_weight[prio]);
 new_rwt = """#ifdef CONFIG_SCHED_BORE
 \tstruct load_weight lw;
 
-\tload_weight_of_prio_bore(prio, &lw);
+\tbore_load_weight(prio, &lw);
 \treweight_entity(cfs_rq, se, lw.weight);
 \tload->inv_weight = lw.inv_weight;
 #else /* !CONFIG_SCHED_BORE */
@@ -759,7 +788,7 @@ new_rwt = """#ifdef CONFIG_SCHED_BORE
 assert old_rwt in fair, "reweight_task weight lookup anchor not found in fair.c"
 fair = fair.replace(old_rwt, new_rwt, 1)
 
-# 9) place_entity(): Futex vslice=0 boost + wakeup vslice halving + sleep credit
+# 9) place_entity(): Futex vslice=0 boost + wakeup vslice halving + bore_wake() sleep credit
 m_pe = re.search(
     r'(static void\nplace_entity\(struct cfs_rq \*cfs_rq, struct sched_entity \*se, int flags\).*?)(\tse->deadline = se->vruntime \+ vslice;)',
     fair,
@@ -768,7 +797,7 @@ m_pe = re.search(
 assert m_pe, "place_entity deadline line not found in fair.c"
 bore_pe_before = """#ifdef CONFIG_SCHED_BORE
 \tif (static_branch_likely(&sched_bore_key)) {
-\t\tif (entity_is_task(se) && task_of(se)->bore.futex_waiting)
+\t\tif (entity_is_task(se) && bore_futex_waiting(task_of(se)))
 \t\t\tvslice = 0;
 \t\telse
 \t\t\tvslice >>= !!(flags & (ENQUEUE_INITIAL | ENQUEUE_WAKEUP));
@@ -780,15 +809,12 @@ bore_pe_after = """
 \tif (static_branch_likely(&sched_bore_key) &&
 \t    static_branch_unlikely(&sched_credit_key) &&
 \t    entity_is_task(se) && (flags & ENQUEUE_WAKEUP)) {
-\t\tu64 credit = bore_credit_ns(task_of(se));
-
-\t\tif (credit && se->deadline > credit)
-\t\t\tse->deadline -= credit;
+\t\tbore_wake(task_of(se));
 \t}
 #endif /* CONFIG_SCHED_BORE */"""
 fair = fair[:m_pe.start(2)] + bore_pe_before + m_pe.group(2) + bore_pe_after + fair[m_pe.end(2):]
 
-# 10) dequeue_task_fair(): bore_note_sleep + restart_burst_bore on DEQUEUE_SLEEP
+# 10) dequeue_task_fair(): bore_sleep() (with Android cgroup freezer & TASK_FROZEN awareness)
 m_dtf = re.search(
     r'(static void dequeue_task_fair\(struct rq \*rq, struct task_struct \*p, int flags\).*?util_est_dequeue\(&rq->cfs, p\);)',
     fair,
@@ -797,18 +823,13 @@ m_dtf = re.search(
 assert m_dtf, "dequeue_task_fair util_est_dequeue anchor not found in fair.c"
 bore_dtf = """
 #ifdef CONFIG_SCHED_BORE
-\tif ((flags & DEQUEUE_SLEEP) && entity_is_task(se)) {
-\t\tstruct cfs_rq *b_cfs_rq = cfs_rq_of(se);
-\t\tif (b_cfs_rq->curr == se)
-\t\t\tupdate_curr(b_cfs_rq);
-\t\tbore_note_sleep(p, rq_clock(rq));
-\t\tif (p->in_iowait || !(READ_ONCE(p->__state) & (TASK_UNINTERRUPTIBLE | TASK_RTLOCK_WAIT)))
-\t\t\trestart_burst_bore(p);
-\t}
+\tif (cfs_rq_of(&p->se)->curr == &p->se)
+\t\tupdate_curr(cfs_rq_of(&p->se));
+\tbore_sleep(p, flags, rq_clock(rq));
 #endif /* CONFIG_SCHED_BORE */"""
 fair = fair[:m_dtf.end()] + bore_dtf + fair[m_dtf.end():]
 
-# 11) yield_task_fair(): restart_burst_rescale_deadline_bore
+# 11) yield_task_fair(): bore_yield()
 m_ytf = re.search(
     r'(static void yield_task_fair\(struct rq \*rq\).*?)(if \(unlikely\(rq->nr_running == 1\)\)\n\t\treturn;\n\n\tclear_buddies\(cfs_rq, se\);\n\n\tupdate_rq_clock\(rq\);\n\t/\*\n\t \* Update run-time statistics of the \'current\'\.\n\t \*/\n\tupdate_curr\(cfs_rq\);)',
     fair,
@@ -828,7 +849,7 @@ bore_ytf = """#if !defined(CONFIG_SCHED_BORE)
 \t */
 \tupdate_curr(cfs_rq);
 #ifdef CONFIG_SCHED_BORE
-\trestart_burst_rescale_deadline_bore(curr);
+\tbore_yield(curr);
 \tif (unlikely(rq->nr_running == 1))
 \t\treturn;
 
@@ -836,27 +857,27 @@ bore_ytf = """#if !defined(CONFIG_SCHED_BORE)
 #endif /* CONFIG_SCHED_BORE */"""
 fair = fair[:m_ytf.start(2)] + bore_ytf + fair[m_ytf.end(2):]
 
-# 12) switched_to_fair(): reset_task_bore(p)
+# 12) switched_to_fair(): bore_switched_to_fair(p)
 m_stf = re.search(r'(static void switched_to_fair\(struct rq \*rq, struct task_struct \*p\).*?attach_task_cfs_rq\(p\);)', fair, re.DOTALL)
 assert m_stf, "switched_to_fair anchor not found in fair.c"
-fair = fair[:m_stf.end()] + "\n#ifdef CONFIG_SCHED_BORE\n\treset_task_bore(p);\n\tset_load_weight(p, true);\n#endif /* CONFIG_SCHED_BORE */" + fair[m_stf.end():]
+fair = fair[:m_stf.end()] + "\n#ifdef CONFIG_SCHED_BORE\n\tbore_switched_to_fair(p);\n#endif /* CONFIG_SCHED_BORE */" + fair[m_stf.end():]
 
 open(fp, "w", encoding="utf-8").write(fair)
-print("BORE v7.0.6: patched kernel/sched/fair.c cleanly (6.6 EEVDF + KMI-safe!)")
+print("BORE v7.1.0r2: patched kernel/sched/fair.c cleanly (6.6 EEVDF + KMI-safe!)")
 PYEOF
   then
     cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_SCHED_BORE=y
 EOF
     git_checkpoint "bore-v7-applied"
-    summary_ok "BORE Scheduler v7.0.6" "Backported to 6.6 (47-level prio weight, protect_slice_lv, Futex boost, sleep credit, 0-byte-shift KMI-safe)"
+    summary_ok "BORE Scheduler v7.1.0r2" "Backported to 6.6 (freezer-aware bore_sleep, /proc/bore, static-branch credit_cap, 47-level weight, 0-byte-shift KMI-safe)"
   else
-    echo "BORE v7.0.6 patching failed:"
+    echo "BORE v7.1.0r2 patching failed:"
     cat "$LOG_DIR/bore.log"
     if [ "$SKIP_INCOMPATIBLE" = "true" ]; then
-      git_rollback "BORE Scheduler v7.0.6"
+      git_rollback "BORE Scheduler v7.1.0r2"
     else
-      echo "::error::BORE v7.0.6 patch failed"
+      echo "::error::BORE v7.1.0r2 patch failed"
       exit 1
     fi
   fi
