@@ -181,10 +181,18 @@ jobs:
           if "is_tddi_flag" not in s:
               idx = s.find("struct mi_dsi_panel_cfg {")
               end = s.find("};", idx)
-              extra = "\tbool is_tddi_flag;\n\tbool tddi_gesture_flag;\n\tbool panel_dead_flag;\n\tvoid (*mi_display_gesture_cb)(int);\n"
+              extra = "\tbool is_tddi_flag;\n\tbool tddi_gesture_flag;\n\tbool panel_dead_flag;\n\tvoid (*mi_display_gesture_cb)(void);\n"
               s = s[:end] + extra + s[end:]
               with open(p, "w") as f: f.write(s)
-          ' "$DM618/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp/mi_dsi_panel.h"
+          p2 = sys.argv[2]
+          with open(p2) as f: s2 = f.read()
+          if "ic_type;" not in s2:
+              idx = s2.find("struct lcm {")
+              end = s2.find("};", idx)
+              s2 = s2[:end] + "\tint ic_type;\n" + s2[end:]
+              with open(p2, "w") as f: f.write(s2)
+          ' "$DM618/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp/mi_dsi_panel.h" "$DM618/drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.h"
+          sed -i '/\.get_ic_type\s*=/d; /\.set_dynamic_elvss_level\s*=/d' "$PANEL_DIR"/panel-p12a-*.c
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PANEL_DIR" \
             DEVICE_MODULES_PATH="$DM618" MTK_PLATFORM=mt6899 \
