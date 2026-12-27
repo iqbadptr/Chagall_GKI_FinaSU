@@ -219,7 +219,7 @@ jobs:
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/chagall_dev_mod/drivers/power/supply" \
             DEVICE_MODULES_PATH="$DM618" MTK_PLATFORM=mt6899 \
-            EXTRA_CFLAGS="-I$DM618/include -I$PWD/chagall_dev_mod/drivers/power/supply -I$DM618/drivers/misc/mediatek/include -I$DM618/drivers/misc/mediatek/include/mt-plat -I$DM618/drivers/misc/mediatek/typec/tcpc/inc -Wno-error -Wno-error=incompatible-function-pointer-types" \
+            EXTRA_CFLAGS="-I$PWD/chagall_dev_mod/include -I$DM618/include -I$PWD/chagall_dev_mod/drivers/power/supply -I$DM618/drivers/misc/mediatek/include -I$DM618/drivers/misc/mediatek/include/mt-plat -I$DM618/drivers/misc/mediatek/typec/tcpc/inc -Wno-error -Wno-error=incompatible-function-pointer-types" \
             -j"$(nproc)" modules
 
           find "$PWD/xiaomi_dash" "$PANEL_DIR" "$PWD/chagall_dev_mod/sound/soc/codecs/sia91xx" "$PWD/chagall_dev_mod/drivers/power/supply" -name "*.ko" -exec cp -f {} "$OUTDIR/" \;
