@@ -1475,7 +1475,7 @@ if "-march=armv8.5-a+crc" not in am:
     open(amf, "w").write(am)
     print("ARCH fix: added -march=armv8.5-a+crc & -mtune=cortex-a725 (fallback a720) in arch/arm64/Makefile")
 
-# 8) Targeted -O3 hot-path optimization for ZRAM compression & EROFS/F2FS filesystems
+# 8) Targeted -O3 hot-path optimization for ZRAM compression, EROFS/F2FS, Binder IPC, MM/Core trees, BBRv3 & Crypto core
 for rel_mk in ("lib/lz4/Makefile", "lib/zstd/Makefile", "fs/erofs/Makefile", "fs/f2fs/Makefile"):
     mkp = os.path.join(cdir, rel_mk)
     if os.path.isfile(mkp):
@@ -1485,6 +1485,58 @@ for rel_mk in ("lib/lz4/Makefile", "lib/zstd/Makefile", "fs/erofs/Makefile", "fs
             mtxt += f"\n{marker}\nccflags-y += -O3 $(call cc-disable-warning,frame-larger-than)\n"
             open(mkp, "w").write(mtxt)
             print(f"HOTPATH -O3: enabled in {rel_mk}")
+
+per_obj_o3 = {
+    "drivers/android/Makefile": ("binder.o", "binder_alloc.o"),
+    "mm/Makefile": ("slub.o", "memory.o", "vmscan.o", "zsmalloc.o"),
+    "lib/Makefile": ("maple_tree.o", "xarray.o", "rbtree.o"),
+    "net/ipv4/Makefile": ("tcp_bbr.o",),
+    "crypto/Makefile": ("aead.o", "skcipher.o", "shash.o"),
+}
+for rel_mk, objs in per_obj_o3.items():
+    mkp = os.path.join(cdir, rel_mk)
+    if os.path.isfile(mkp):
+        mtxt = open(mkp).read()
+        marker = "# Chagall per-object hot-path -O3"
+        if marker not in mtxt:
+            lines = [f"\n{marker}"]
+            for obj in objs:
+                lines.append(f"CFLAGS_{obj} += -O3 $(call cc-disable-warning,frame-larger-than)")
+            mtxt += "\n".join(lines) + "\n"
+            open(mkp, "w").write(mtxt)
+            print(f"HOTPATH -O3 (per-obj): {', '.join(objs)} in {rel_mk}")
+
+# 8b) Android Binder IPC Fast-Path: silence verbose default binder_debug_mask (still tunable via /sys/module/binder/parameters/debug_mask)
+bf = os.path.join(cdir, "drivers/android/binder.c")
+if os.path.isfile(bf):
+    bt = open(bf).read()
+    old_bdm = (
+        "static uint32_t binder_debug_mask = BINDER_DEBUG_USER_ERROR |\n"
+        "\tBINDER_DEBUG_FAILED_TRANSACTION | BINDER_DEBUG_DEAD_TRANSACTION;"
+    )
+    if old_bdm in bt:
+        bt = bt.replace(old_bdm, "static uint32_t binder_debug_mask = 0;", 1)
+        open(bf, "w").write(bt)
+        print("BINDER fix: silenced default binder_debug_mask=0 in drivers/android/binder.c")
+
+# 8c) F2FS UFS 4.0 Discard Fast-Path (private internal #define constants, 0 KMI struct impact)
+f2h = os.path.join(cdir, "fs/f2fs/f2fs.h")
+if os.path.isfile(f2h):
+    ft = open(f2h).read()
+    f2_pats = [
+        (r"(#define\s+DEF_MAX_DISCARD_REQUEST\s+)8(\s+)", r"\g<1>16\2"),
+        (r"(#define\s+DEF_MIN_DISCARD_ISSUE_TIME\s+)50(\s+)", r"\g<1>20\2"),
+        (r"(#define\s+DEF_MID_DISCARD_ISSUE_TIME\s+)500(\s+)", r"\g<1>250\2"),
+    ]
+    changed = 0
+    for pat, repl in f2_pats:
+        ft_new, n = re.subn(pat, repl, ft, count=1)
+        if n:
+            ft = ft_new
+            changed += 1
+    if changed:
+        open(f2h, "w").write(ft)
+        print(f"F2FS UFS 4.0 discard tuning applied ({changed}/3 defines) in fs/f2fs/f2fs.h")
 
 # 9) net/sched/Kconfig: Register DEFAULT_CAKE so CAKE is native compiled-in default qdisc from PID 0
 nsk = os.path.join(cdir, "net/sched/Kconfig")
@@ -1592,7 +1644,7 @@ for keep_kmi in CONFIG_BLK_WBT CONFIG_NETFILTER_XT_TARGET_TRACE CONFIG_CIFS_DEBU
   grep -q "^${keep_kmi}=y$" "$DEFCONFIG" || echo "${keep_kmi}=y" >> "$DEFCONFIG"
 done
 
-summary_ok "Battery, Gaming, ARMv9.2 & Crypto Defaults" "armv8.5-a+crc + Cortex-A725 tune, -O3(lz4/zstd/erofs/f2fs), ARM64 CE Crypto(CCM/SHA3/NHPoly1305/AES-BS), Native DEFAULT_CAKE, vfs_cache=60, compaction=20, 100% GKI KMI preserved"
+summary_ok "Battery, Gaming, ARMv9.2, Binder/F2FS & Crypto Defaults" "armv8.5-a+crc + Cortex-A725 tune, -O3(lz4/zstd/erofs/f2fs/binder/slub/memory/vmscan/maple_tree/xarray/rbtree/bbr3/crypto), Binder debug=0, F2FS UFS4 discard fast-path, ARM64 CE Crypto, Native DEFAULT_CAKE, vfs_cache=60, 100% GKI KMI preserved"
 
 # ==============================================================================
 # 6. Disable TCP BIC so ColorOS init cannot override BBRv3 -> bic

@@ -68,10 +68,10 @@ on:
         type: boolean
         default: true
       use_rekernel:
-        description: "Re-Kernel (Hanya aktifkan jika pakai freezer NoActive/Freezeit)"
+        description: "Re-Kernel (Binder/Signal/Network Netlink wakeup untuk Scene Tombstone/Freezer)"
         required: false
         type: boolean
-        default: false
+        default: true
       skip_incompatible:
         description: "Auto-skip patch tambahan jika ada konflik"
         required: true
