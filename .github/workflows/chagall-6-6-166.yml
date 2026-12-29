@@ -82,6 +82,11 @@ on:
         required: false
         type: string
         default: ""
+      lto_mode:
+        description: "Clang LTO Mode (full = Whole-Program Full LTO, thin = ThinLTO)"
+        required: false
+        type: string
+        default: "full"
 
 jobs:
   get-ksu-manager:
@@ -134,3 +139,4 @@ jobs:
       use_zram_lz4k_default: ${{ inputs.use_zram_lz4k_default }}
       use_zram_lz4k_oplus_default: ${{ inputs.use_zram_lz4k_oplus_default }}
       disable_tcp_bic: ${{ inputs.disable_tcp_bic }}
+      lto_mode: ${{ inputs.lto_mode || 'full' }}

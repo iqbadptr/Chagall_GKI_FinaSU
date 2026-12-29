@@ -164,6 +164,11 @@ on:
         required: false
         type: boolean
         default: false
+      lto_mode:
+        description: "Kleaf Clang LTO mode (thin / full)"
+        required: false
+        type: string
+        default: "thin"
 jobs:
   build-kernel:
     name: "${{ inputs.kernel_version }}.${{ inputs.display_sub || inputs.sub_level }}-${{ inputs.android_version }}-${{ inputs.os_patch_level }}-${{ inputs.ksu_variant }}"
@@ -357,12 +362,13 @@ jobs:
           [ "${{ inputs.use_smartutil }}" = "true" ] && AK3_GOVS="${AK3_GOVS}, Smartutil v0.3.0"
 
           AK3_NET="Stock"
-          [ "${{ inputs.use_net_enhance }}" = "true" ] && AK3_NET="BBRv3 + FQ/CAKE + TTL/HL"
+          [ "${{ inputs.use_net_enhance }}" = "true" ] && AK3_NET="BBRv3 + CAKE (Default) + TTL/HL"
 
           AK3_EXTRAS=""
           [ "${{ inputs.use_boeffla }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }Boeffla v1.1.0"
           [ "${{ inputs.use_bbg }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }BBG"
           [ "${{ inputs.use_nomount }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }NoMount v2.4.1"
+          [ "${{ inputs.lto_mode }}" = "full" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }A725 Full-LTO"
           [ -z "$AK3_EXTRAS" ] && AK3_EXTRAS="Standard"
 
           cat > AnyKernel3/anykernel.sh << AK3EOF
@@ -2082,7 +2088,7 @@ jobs:
         uses: nick-fields/retry@v4
         with:
           shell: bash
-          timeout_minutes: 30
+          timeout_minutes: 45
           max_attempts: 3
           retry_on: timeout
           command: |
@@ -2129,7 +2135,9 @@ jobs:
                 if [ -s "$FRAG" ]; then
                   FRAG_FLAG="--defconfig_fragment=//common:arch/arm64/configs/ksu.fragment"
                 fi
-                LTO_FLAG="--lto=thin"
+                LTO_REQ="${{ inputs.lto_mode }}"
+                [ -z "$LTO_REQ" ] && LTO_REQ="thin"
+                LTO_FLAG="--lto=${LTO_REQ}"
                 # 6.12 及更新的 GKI 在 bazel 下固定 none
                 KVER_NUM="${{ inputs.kernel_version }}"
                 if [ "$(printf '%s\n' "6.12" "$KVER_NUM" | sort -V | head -1)" = "6.12" ]; then

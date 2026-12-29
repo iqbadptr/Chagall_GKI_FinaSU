@@ -1431,14 +1431,13 @@ if "page_cluster = 3;" in sw:
     open(swf, "w").write(sw)
     print("VM fix: page_cluster -> 0 in mm/swap.c")
 
-# 5) mm/compaction.c: compaction_proactiveness = 10 (lower background kcompactd wakeups)
-cpf = os.path.join(cdir, "mm/compaction.c")
-cp_txt = open(cpf).read()
-m_cp = re.search(r'(unsigned int __read_mostly sysctl_compaction_proactiveness\s*=\s*)20;', cp_txt)
-if m_cp:
-    cp_txt = cp_txt[:m_cp.start()] + m_cp.group(1) + "10;" + cp_txt[m_cp.end():]
-    open(cpf, "w").write(cp_txt)
-    print("VM fix: sysctl_compaction_proactiveness -> 10 in mm/compaction.c")
+# 5) mm/vmscan.c: vfs_cache_pressure = 60 (keep inode/dentry cache warm from PID 0; compaction stays optimal 20)
+vsf_txt = open(vsf).read()
+old_vfs = "int sysctl_vfs_cache_pressure __read_mostly = 100;"
+new_vfs = "int sysctl_vfs_cache_pressure __read_mostly = 60;"
+if old_vfs in vsf_txt:
+    open(vsf, "w").write(vsf_txt.replace(old_vfs, new_vfs, 1))
+    print("VM fix: sysctl_vfs_cache_pressure -> 60 in mm/vmscan.c")
 
 # 6) net/ipv4/tcp_ipv4.c: TCP low-latency gaming defaults (TFO=3, ECN=2, slow_start=0, notsent_lowat=128KB, mtu_probing=1)
 tf = os.path.join(cdir, "net/ipv4/tcp_ipv4.c")
@@ -1454,13 +1453,54 @@ for old_t, new_t in tcp_repls:
         print(f"NET fix: {new_t}")
 open(tf, "w").write(tt)
 
-# 7) arch/arm64/Makefile: Cortex-A720 pipeline tuning for MT6899 ARMv9.2 (100% KMI-safe, zero ABI change)
+# 7) arch/arm64/Makefile: Homogeneous 8x Cortex-A725 (0xd87, Armv9.2-A) ISA & pipeline tuning
+#    Placed BEFORE -mgeneral-regs-only so integer ISA (LSE, RCPC LDAPR, FLAGM, inline CRC32X) is unlocked
+#    across vmlinux while keeping -mgeneral-regs-only & per-file crypto NEON CFLAGS 100% intact & KMI-safe.
 amf = os.path.join(cdir, "arch/arm64/Makefile")
 am = open(amf).read()
-if "-mtune=cortex-a720" not in am:
-    am += "\n# Chagall MT6899 ARMv9.2 pipeline tuning (KMI-safe)\nKBUILD_CFLAGS += $(call cc-option,-mtune=cortex-a720)\n"
+m_anchor = "KBUILD_CFLAGS\t+= -mgeneral-regs-only"
+if "-march=armv8.5-a+crc" not in am:
+    isa_block = (
+        "# Chagall MT6899 (8x Cortex-A725 Armv9.2-A) ISA & pipeline tuning (100% KMI-safe)\n"
+        "KBUILD_CFLAGS\t+= $(call cc-option,-march=armv8.5-a+crc)\n"
+        "KBUILD_CFLAGS\t+= $(call cc-option,-mtune=cortex-a725,$(call cc-option,-mtune=cortex-a720))\n"
+    )
+    if m_anchor in am:
+        am = am.replace(m_anchor, isa_block + m_anchor, 1)
+    else:
+        am += "\n" + isa_block
     open(amf, "w").write(am)
-    print("ARCH fix: added -mtune=cortex-a720 via cc-option in arch/arm64/Makefile")
+    print("ARCH fix: added -march=armv8.5-a+crc & -mtune=cortex-a725 (fallback a720) in arch/arm64/Makefile")
+
+# 8) Targeted -O3 hot-path optimization for ZRAM compression & EROFS/F2FS filesystems
+for rel_mk in ("lib/lz4/Makefile", "lib/zstd/Makefile", "fs/erofs/Makefile", "fs/f2fs/Makefile"):
+    mkp = os.path.join(cdir, rel_mk)
+    if os.path.isfile(mkp):
+        mtxt = open(mkp).read()
+        marker = "# Chagall hot-path -O3"
+        if marker not in mtxt:
+            mtxt += f"\n{marker}\nccflags-y += -O3 $(call cc-disable-warning,frame-larger-than)\n"
+            open(mkp, "w").write(mtxt)
+            print(f"HOTPATH -O3: enabled in {rel_mk}")
+
+# 9) net/sched/Kconfig: Register DEFAULT_CAKE so CAKE is native compiled-in default qdisc from PID 0
+nsk = os.path.join(cdir, "net/sched/Kconfig")
+if os.path.isfile(nsk):
+    nst = open(nsk).read()
+    if "config DEFAULT_CAKE" not in nst and "config DEFAULT_FQ\n" in nst:
+        nst = nst.replace(
+            "\tconfig DEFAULT_FQ\n\t\tbool \"Fair Queue\" if NET_SCH_FQ\n",
+            "\tconfig DEFAULT_CAKE\n\t\tbool \"Common Applications Kept Enhanced (CAKE)\" if NET_SCH_CAKE\n\n"
+            "\tconfig DEFAULT_FQ\n\t\tbool \"Fair Queue\" if NET_SCH_FQ\n",
+            1,
+        )
+        nst = nst.replace(
+            "\tdefault \"fq\" if DEFAULT_FQ\n",
+            "\tdefault \"cake\" if DEFAULT_CAKE\n\tdefault \"fq\" if DEFAULT_FQ\n",
+            1,
+        )
+        open(nsk, "w").write(nst)
+        print("NET fix: added DEFAULT_CAKE choice to net/sched/Kconfig")
 PYEOF
 
 enable_kcfg_if_defined() {
@@ -1475,22 +1515,54 @@ enable_kcfg_if_defined() {
   fi
 }
 
-sed -i '/^CONFIG_WQ_POWER_EFFICIENT_DEFAULT/d; /^CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^# CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^CONFIG_LRU_GEN_ENABLED/d; /^# CONFIG_LRU_GEN_ENABLED/d; /^CONFIG_NET_SCH_DEFAULT/d; /^CONFIG_DEFAULT_FQ/d; /^CONFIG_DEFAULT_PFIFO_FAST/d; /^CONFIG_DEFAULT_NET_SCH=/d' "$DEFCONFIG"
+disable_kcfg_if_safe() {
+  local sym="$1"
+  local bare="${sym#CONFIG_}"
+  if grep -RqsE --include='Kconfig*' "^[[:space:]]*(menuconfig|config)[[:space:]]+${bare}([[:space:]]|$)" "$COMMON_DIR"; then
+    if grep -RqsE --include='Kconfig*' "^[[:space:]]*select[[:space:]]+${bare}([[:space:]]|$)" "$COMMON_DIR"; then
+      echo "  [~] Kept ${sym} (selected by another Kconfig)"
+    else
+      sed -i "/^# ${sym} is not set$/d; /^${sym}=/d" "$DEFCONFIG"
+      echo "# ${sym} is not set" >> "$DEFCONFIG"
+      echo "  [-] Disabled ${sym} (zero-dependency overhead)"
+    fi
+  fi
+}
+
+sed -i '/^CONFIG_WQ_POWER_EFFICIENT_DEFAULT/d; /^CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^# CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^CONFIG_LRU_GEN_ENABLED/d; /^# CONFIG_LRU_GEN_ENABLED/d; /^CONFIG_NET_SCH_DEFAULT/d; /^CONFIG_DEFAULT_FQ/d; /^# CONFIG_DEFAULT_FQ/d; /^CONFIG_DEFAULT_CAKE/d; /^CONFIG_DEFAULT_PFIFO_FAST/d; /^# CONFIG_DEFAULT_PFIFO_FAST/d; /^CONFIG_DEFAULT_NET_SCH=/d' "$DEFCONFIG"
 cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
 # CONFIG_RCU_LAZY_DEFAULT_OFF is not set
 CONFIG_LRU_GEN=y
 # CONFIG_LRU_GEN_ENABLED is not set
+CONFIG_NET_SCH_CAKE=y
 CONFIG_NET_SCH_DEFAULT=y
+EOF
+
+if grep -qs "config DEFAULT_CAKE" "$COMMON_DIR/net/sched/Kconfig"; then
+  cat >> "$DEFCONFIG" << 'EOF'
+# CONFIG_DEFAULT_FQ is not set
+# CONFIG_DEFAULT_PFIFO_FAST is not set
+CONFIG_DEFAULT_CAKE=y
+CONFIG_DEFAULT_NET_SCH="cake"
+EOF
+else
+  cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_DEFAULT_FQ=y
 CONFIG_DEFAULT_NET_SCH="fq"
 EOF
+fi
 
 for extra_cfg in \
   CONFIG_SYN_COOKIES \
   CONFIG_NET_SCH_CAKE \
   CONFIG_NETFILTER_XT_TARGET_HL \
   CONFIG_BPF_UNPRIV_DEFAULT_OFF \
+  CONFIG_CRYPTO_AES_ARM64_CE_CCM \
+  CONFIG_CRYPTO_SHA3_ARM64 \
+  CONFIG_CRYPTO_NHPOLY1305_NEON \
+  CONFIG_CRYPTO_AES_ARM64_NEON_BLK \
+  CONFIG_CRYPTO_AES_ARM64_BS \
   CONFIG_NTFS3_FS \
   CONFIG_INPUT_JOYSTICK \
   CONFIG_JOYSTICK_XPAD \
@@ -1502,7 +1574,20 @@ for extra_cfg in \
   enable_kcfg_if_defined "$extra_cfg"
 done
 
-summary_ok "Battery, Gaming & Network Defaults" "WQ_POWER_EFFICIENT=y, MGLRU=default-off(KMI-safe), page_cluster=0, compaction=10, Cortex-A720 tune, FQ+CAKE+TTL/HL+SYN_COOKIES+TCP low-latency, BPF_UNPRIV_OFF, Gamepad+NTFS3"
+# Ensure none of the promoted built-in ARM64 crypto drivers remain listed in GKI modules.bzl
+for mod_bzl in "$COMMON_DIR/modules.bzl" "$COMMON_DIR/bazel/modules_private.bzl"; do
+  [ -f "$mod_bzl" ] || continue
+  sed -i -E '/"arch\/arm64\/crypto\/(aes-neon-bs|aes-neon-blk|aes-ce-ccm|sha3-ce|nhpoly1305-neon)\.ko",/d' "$mod_bzl"
+done
+
+for dead_cfg in \
+  CONFIG_BLK_WBT \
+  CONFIG_NETFILTER_XT_TARGET_TRACE \
+  CONFIG_CIFS_DEBUG; do
+  disable_kcfg_if_safe "$dead_cfg"
+done
+
+summary_ok "Battery, Gaming, ARMv9.2 & Crypto Defaults" "armv8.5-a+crc + Cortex-A725 tune, -O3(lz4/zstd/erofs/f2fs), ARM64 CE Crypto(CCM/SHA3/NHPoly1305/AES-BS), Native DEFAULT_CAKE, vfs_cache=60, compaction=20, BLK_WBT/XT_TRACE/CIFS_DEBUG off"
 
 # ==============================================================================
 # 6. Disable TCP BIC so ColorOS init cannot override BBRv3 -> bic
@@ -1518,7 +1603,7 @@ fi
 # 9. Auto-Verification Check (Config & KMI Sanity)
 # ==============================================================================
 echo "=== [9/9] Auto-Verification Check ==="
-for req in CONFIG_SCHED_BORE=y CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y CONFIG_DEFAULT_FQ=y CONFIG_LRU_GEN=y "# CONFIG_LRU_GEN_ENABLED is not set" CONFIG_BOEFFLA_WL_BLOCKER=y; do
+for req in CONFIG_SCHED_BORE=y CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y CONFIG_DEFAULT_CAKE=y CONFIG_LRU_GEN=y "# CONFIG_LRU_GEN_ENABLED is not set" CONFIG_BOEFFLA_WL_BLOCKER=y; do
   if grep -q "^${req}$" "$DEFCONFIG"; then
     echo "  [OK] $req"
   else
