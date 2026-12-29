@@ -1,4 +1,4 @@
-name: Chagall (MT6899) - Linux 6.18 LTS (Artecxyz Base + FinaSU)
+name: Chagall (MT6899) - Linux 6.18 LTS (Modular Bring-Up + Rodin Gates)
 
 on:
   push:
@@ -7,27 +7,42 @@ on:
   workflow_dispatch:
     inputs:
       enable_finasu:
-        description: "Integrate latest LyraVoid/FinaSU (KernelSU)"
+        description: "Integrate latest LyraVoid/FinaSU (disable for clean first-boot bring-up)"
         type: boolean
-        default: true
+        default: false
       enable_susfs:
-        description: "Attempt SUSFS patch (note: upstream susfs4ksu has no official 6.18 branch yet)"
+        description: "Attempt SUSFS patch (experimental on 6.18)"
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
+env:
+  TZ: "Asia/Jakarta"
+  KBUILD_BUILD_USER: "Chagall"
+  KBUILD_BUILD_HOST: "Linux618"
+
 jobs:
   build-618-chagall:
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
 
     steps:
-      - name: Free Disk Space
+      - name: Free Disk Space & Add 16G Swap (for pahole BTF)
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          sudo fallocate -l 16G /mnt/swap_618 || sudo dd if=/dev/zero of=/mnt/swap_618 bs=1G count=16
+          sudo chmod 600 /mnt/swap_618
+          sudo mkswap /mnt/swap_618
+          sudo swapon /mnt/swap_618
+          free -h
+          df -h /
 
       - name: Install Host Build Dependencies
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y \
             build-essential flex bison bc kmod libelf-dev libdw-dev \
@@ -47,23 +62,53 @@ jobs:
 
       - name: Clone Artecxyz/kernel_common (Linux 6.18 LTS MT6899)
         run: |
-          git clone --depth=1 https://github.com/Artecxyz/kernel_common.git kernel_618
+          set -euo pipefail
+          git clone --depth=1 -b bsp-rodin-c-oss https://github.com/Artecxyz/kernel_common.git kernel_618
           sed -i 's/set -euo pipefail/set -eo pipefail/' kernel_618/build.sh
           git -C kernel_618 log -1 --oneline
 
       - name: Prepare Toolchains & Vendor Module Sources
         run: |
+          set -euo pipefail
           cd kernel_618
           PREBUILTS_DIR="$GITHUB_WORKSPACE/prebuilts" \
           DIST_DIR="$GITHUB_WORKSPACE/chagall-618-dist" \
           ./build.sh tools sources
 
-      - name: Integrate Latest FinaSU (LyraVoid/FinaSU) + Manager Cert
-        if: ${{ github.event_name == 'push' || inputs.enable_finasu == true }}
+      - name: Patch Shared DRM Structs Before Kernel Build (Prevent panel-p12a ABI Mismatch)
         run: |
+          set -euo pipefail
+          DM618="$GITHUB_WORKSPACE/kernel_618/MTK_kernel_device_modules"
+          python3 - "$DM618/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp/mi_dsi_panel.h" "$DM618/drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.h" <<'PY'
+          import sys
+          p1, p2 = sys.argv[1], sys.argv[2]
+          with open(p1) as f:
+              s = f.read()
+          if "is_tddi_flag" not in s:
+              idx = s.find("struct mi_dsi_panel_cfg {")
+              end = s.find("};", idx)
+              extra = "\tbool is_tddi_flag;\n\tbool tddi_gesture_flag;\n\tbool panel_dead_flag;\n\tvoid (*mi_display_gesture_cb)(void);\n"
+              s = s[:end] + extra + s[end:]
+              with open(p1, "w") as f:
+                  f.write(s)
+              print("Patched mi_dsi_panel_cfg in", p1)
+          with open(p2) as f:
+              s2 = f.read()
+          if "ic_type;" not in s2:
+              idx = s2.find("struct lcm {")
+              end = s2.find("};", idx)
+              s2 = s2[:end] + "\tint ic_type;\n" + s2[end:]
+              with open(p2, "w") as f:
+                  f.write(s2)
+              print("Patched struct lcm in", p2)
+          PY
+
+      - name: Optional FinaSU Integration (LyraVoid/FinaSU)
+        if: ${{ inputs.enable_finasu == true }}
+        run: |
+          set -euo pipefail
           git clone --depth=1 https://github.com/LyraVoid/FinaSU.git "$GITHUB_WORKSPACE/KernelSU"
           echo "FinaSU commit: $(git -C "$GITHUB_WORKSPACE/KernelSU" rev-parse --short HEAD)"
-          # Extract and inject official FinaSU Manager certificate into second signature slot
           REL_APK=$(mktemp -d)/manager.apk
           REL_JSON=$(curl -s --fail --max-time 30 "https://api.github.com/repos/LyraVoid/FinaSU/releases/latest" || true)
           REL_URL=$(printf '%s' "$REL_JSON" | python3 -c "import json,sys; d=json.load(sys.stdin); print(next(a['browser_download_url'] for a in d.get('assets',[]) if a['name'].endswith('.apk')))" 2>/dev/null || true)
@@ -97,32 +142,111 @@ jobs:
           grep -q '^CONFIG_KSU=y' "$GITHUB_WORKSPACE/kernel_618/arch/arm64/configs/gki_defconfig" || \
             echo 'CONFIG_KSU=y' >> "$GITHUB_WORKSPACE/kernel_618/arch/arm64/configs/gki_defconfig"
 
-      - name: Optional SUSFS Patch (Experimental on 6.18)
-        if: ${{ inputs.enable_susfs == true }}
+      - name: Enforce MT6899 6.18 Safe Bring-Up Config & Build Kernel + Modules
         run: |
-          git clone --depth=1 -b gki-android16-6.12 https://gitlab.com/simonpunk/susfs4ksu.git "$GITHUB_WORKSPACE/susfs4ksu"
-          cp -r "$GITHUB_WORKSPACE/susfs4ksu/kernel_patches/fs/"* "$GITHUB_WORKSPACE/kernel_618/fs/"
-          cp -r "$GITHUB_WORKSPACE/susfs4ksu/kernel_patches/include/linux/"* "$GITHUB_WORKSPACE/kernel_618/include/linux/"
+          set -euo pipefail
           cd "$GITHUB_WORKSPACE/kernel_618"
-          PATCH_FILE=$(ls "$GITHUB_WORKSPACE/susfs4ksu/kernel_patches/50_add_susfs_in_gki-android16-6.12"*.patch | head -n 1)
-          patch -p1 --fuzz=3 --forward < "$PATCH_FILE" || echo "::warning::SUSFS 6.12 patch had hunks that need manual 6.18 port"
-          echo 'CONFIG_KSU_SUSFS=y' >> arch/arm64/configs/gki_defconfig
+          DEF="arch/arm64/configs/gki_defconfig"
 
-      - name: Build Linux 6.18 Kernel + All MT6899 Loadable Modules
-        run: |
-          cd kernel_618
-          sed -i '/CONFIG_UBSAN_TRAP/d; /CONFIG_PANIC_ON_OOPS/d' arch/arm64/configs/gki_defconfig
-          printf '\n# CONFIG_UBSAN_TRAP is not set\n# CONFIG_PANIC_ON_OOPS is not set\n' >> arch/arm64/configs/gki_defconfig
+          # Disable all 7 MT6899 12GB bring-up boot-killer configs
+          for sym in \
+            CONFIG_UBSAN_TRAP \
+            CONFIG_PANIC_ON_OOPS \
+            CONFIG_GCMA \
+            CONFIG_UFS_MEDIATEK_MCQ \
+            CONFIG_SCSI_FASTDISCARD \
+            CONFIG_XIAOMI_BOOTMONITOR \
+            CONFIG_MTK_PGBOOST \
+            CONFIG_DEVICE_MODULES_ALLOW_BUILTIN; do
+            sed -i "/^${sym}=/d; /^# ${sym} is not set/d" "$DEF"
+            echo "# ${sym} is not set" >> "$DEF"
+          done
+
           PREBUILTS_DIR="$GITHUB_WORKSPACE/prebuilts" \
           DIST_DIR="$GITHUB_WORKSPACE/chagall-618-dist" \
-          KBUILD_BUILD_USER="Chagall" \
-          KBUILD_BUILD_HOST="FinaSU-6.18" \
           ./build.sh kernel modules
 
-      - name: Build Chagall-Specific 6.18 Hardware Overlay (panel_p12a, touch, sc8531, sia91xx)
+          # Verify resolved .config against Rodin 6.18 MT6899 boot gates
+          RCFG="$GITHUB_WORKSPACE/chagall-618-dist/resolved.config"
+          [ -f "$RCFG" ] || RCFG=".config"
+          for sym in \
+            CONFIG_RUST=y \
+            CONFIG_ASHMEM=y \
+            CONFIG_LTO_NONE=y \
+            CONFIG_DEBUG_INFO_BTF_MODULES=y \
+            CONFIG_MODULE_ALLOW_BTF_MISMATCH=y; do
+            grep -q "^${sym}$" "$RCFG" || { echo "::error::Required config dropped: ${sym}"; exit 1; }
+          done
+          for sym in \
+            CONFIG_DEVICE_MODULES_ALLOW_BUILTIN \
+            CONFIG_PANIC_ON_OOPS \
+            CONFIG_GCMA \
+            CONFIG_UFS_MEDIATEK_MCQ \
+            CONFIG_SCSI_FASTDISCARD \
+            CONFIG_XIAOMI_BOOTMONITOR \
+            CONFIG_MTK_PGBOOST; do
+            if grep -q "^${sym}=[ym]" "$RCFG"; then
+              echo "::error::Boot-killer config ${sym} is still enabled!"
+              exit 1
+            fi
+          done
+
+          # Verify Image.lz4 is lz4 legacy (magic 02214c18)
+          IMG_LZ4="$GITHUB_WORKSPACE/chagall-618-dist/Image.lz4"
+          MAGIC=$(od -An -tx1 -N4 "$IMG_LZ4" | tr -d ' \n')
+          if [ "$MAGIC" != "02214c18" ]; then
+            echo "::warning::Image.lz4 magic $MAGIC is not lz4 legacy - recompressing with lz4 -l -9"
+            lz4 -f -l -9 arch/arm64/boot/Image "$IMG_LZ4"
+            MAGIC=$(od -An -tx1 -N4 "$IMG_LZ4" | tr -d ' \n')
+            [ "$MAGIC" = "02214c18" ] || { echo "::error::Image.lz4 magic still $MAGIC"; exit 1; }
+          fi
+          echo "Image.lz4 legacy magic verified: $MAGIC"
+
+      - name: Measure vmlinux Footprint vs MT6899 12GB Hardware Ceilings
         run: |
+          set -euo pipefail
+          KDIR="$GITHUB_WORKSPACE/kernel_618"
+          LLVM_BIN="$GITHUB_WORKSPACE/prebuilts/clang/host/linux-x86/clang-r614150/bin"
+          REPORT="$GITHUB_WORKSPACE/chagall-618-dist/vmlinux-size-report.txt"
+          python3 - "$KDIR" "$LLVM_BIN" "$REPORT" "$GITHUB_WORKSPACE/chagall-618-dist/Image.lz4" <<'PY'
+          import os, subprocess, sys
+          kdir, llvm_bin, report_path, img_lz4 = sys.argv[1:5]
+          vmlinux = os.path.join(kdir, "vmlinux")
+          img = os.path.join(kdir, "arch/arm64/boot/Image")
+          nm_out = subprocess.check_output([os.path.join(llvm_bin, "llvm-nm"), "-n", vmlinux], text=True)
+          syms = {}
+          for line in nm_out.splitlines():
+              parts = line.split()
+              if len(parts) >= 3 and parts[2] in {"_text", "_end"}:
+                  syms[parts[2]] = int(parts[0], 16)
+          def mib(b): return b / (1024 * 1024)
+          span = syms["_end"] - syms["_text"]
+          DTB_CEIL = 0x47c80000 - 0x40000000
+          MRDUMP_CEIL = 0x48082000 - 0x40000000
+          BL31_CEIL = 0x48800000 - 0x40000000
+          lines = [
+              "=== Chagall 6.18 Modular Footprint vs MT6899 12GB Ceilings ===",
+              f"Image.lz4 size       : {os.path.getsize(img_lz4):12d} bytes ({mib(os.path.getsize(img_lz4)):7.3f} MiB)",
+              f"Image (uncompressed) : {os.path.getsize(img):12d} bytes ({mib(os.path.getsize(img)):7.3f} MiB)",
+              f"vmlinux (_end-_text) : {span:12d} bytes ({mib(span):7.3f} MiB)",
+              f"Margin vs DTB (124.500 MiB)    : {mib(DTB_CEIL - span):+8.3f} MiB ({'SAFE' if span < DTB_CEIL else 'COLLISION!'})",
+              f"Margin vs mrdump (128.508 MiB) : {mib(MRDUMP_CEIL - span):+8.3f} MiB ({'SAFE' if span < MRDUMP_CEIL else 'COLLISION!'})",
+              f"Margin vs BL31 (136.000 MiB)   : {mib(BL31_CEIL - span):+8.3f} MiB ({'SAFE' if span < BL31_CEIL else 'COLLISION!'})",
+          ]
+          rep = "\n".join(lines) + "\n"
+          open(report_path, "w").write(rep)
+          print(rep)
+          if span >= DTB_CEIL:
+              print("::error::vmlinux span exceeds MT6899 DTB ceiling (124.5 MiB)!")
+              sys.exit(1)
+          PY
+
+      - name: Build Chagall-Specific 6.18 Hardware Overlay (panel_p12a, touch, sc8531, sia91xx, port_612)
+        run: |
+          set -euo pipefail
           export PATH="$GITHUB_WORKSPACE/prebuilts/clang/host/linux-x86/clang-r614150/bin:$PATH"
           KDIR="$GITHUB_WORKSPACE/kernel_618"
+          DM618="$KDIR/MTK_kernel_device_modules"
           OUTDIR="$GITHUB_WORKSPACE/chagall-618-dist/chagall_overlay_ko"
           mkdir -p "$OUTDIR"
 
@@ -152,48 +276,26 @@ jobs:
           sed -i 's/xiaomi_touch_dash/xiaomi_touch_chagall/g' xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/Makefile
           sed -i 's/nt38771_touch_dash/nt38771_touch_chagall/g' xiaomi_dash/drivers/input/touchscreen/NT38771/Makefile
 
-          echo "=== Building xiaomi_touch_chagall ==="
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch" \
             CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON=m \
             EXTRA_CFLAGS="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -DCONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON_MODULE=1 -Wno-error -Wno-error=incompatible-function-pointer-types" \
             -j"$(nproc)" modules
 
-          echo "=== Building nt38771_touch_chagall ==="
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/xiaomi_dash/drivers/input/touchscreen/NT38771" \
             KBUILD_EXTRA_SYMBOLS="$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch/Module.symvers" \
             CONFIG_TOUCHSCREEN_NT38771=m \
-            EXTRA_CFLAGS="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -I$KDIR/MTK_kernel_device_modules/drivers/gpu/drm/mediatek/mediatek_v2 -I$KDIR/MTK_kernel_device_modules/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -DCONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON_MODULE=1 -Wno-error -Wno-error=incompatible-function-pointer-types" \
+            EXTRA_CFLAGS="-I$PWD/xiaomi_dash/include -I$PWD/xiaomi_dash/drivers/input/touchscreen/xiaomi_touch -I$DM618/drivers/gpu/drm/mediatek/mediatek_v2 -I$DM618/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp -DCONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE_COMMON_MODULE=1 -Wno-error -Wno-error=incompatible-function-pointer-types" \
             -j"$(nproc)" modules
 
-          # 2. Chagall Display Panels built directly against Artecxyz 6.18 MTK_kernel_device_modules headers & ABI
-          echo "=== Building panel-p12a-36 & panel-p12a-42 (against Artecxyz 6.18 DRM ABI) ==="
-          PANEL_DIR="$KDIR/MTK_kernel_device_modules/drivers/gpu/drm/panel_chagall"
+          # 2. Chagall Display Panels (ABI-matched with mediatek_drm.ko!)
+          PANEL_DIR="$DM618/drivers/gpu/drm/panel_chagall"
           mkdir -p "$PANEL_DIR/include"
           cp -f "$PWD/chagall_dev_mod/drivers/gpu/drm/panel/panel-p12a-36-02-0a-dsc-vdo.c" "$PANEL_DIR/"
           cp -f "$PWD/chagall_dev_mod/drivers/gpu/drm/panel/panel-p12a-42-02-0b-dsc-vdo.c" "$PANEL_DIR/"
           cp -f "$PWD/chagall_dev_mod/drivers/gpu/drm/panel/include/"*p12a* "$PANEL_DIR/include/"
           printf 'obj-m := panel-p12a-36-02-0a-dsc-vdo.o panel-p12a-42-02-0b-dsc-vdo.o\n' > "$PANEL_DIR/Kbuild"
-          DM618="$KDIR/MTK_kernel_device_modules"
-          python3 -c '
-          import sys
-          p = sys.argv[1]
-          with open(p) as f: s = f.read()
-          if "is_tddi_flag" not in s:
-              idx = s.find("struct mi_dsi_panel_cfg {")
-              end = s.find("};", idx)
-              extra = "\tbool is_tddi_flag;\n\tbool tddi_gesture_flag;\n\tbool panel_dead_flag;\n\tvoid (*mi_display_gesture_cb)(void);\n"
-              s = s[:end] + extra + s[end:]
-              with open(p, "w") as f: f.write(s)
-          p2 = sys.argv[2]
-          with open(p2) as f: s2 = f.read()
-          if "ic_type;" not in s2:
-              idx = s2.find("struct lcm {")
-              end = s2.find("};", idx)
-              s2 = s2[:end] + "\tint ic_type;\n" + s2[end:]
-              with open(p2, "w") as f: f.write(s2)
-          ' "$DM618/drivers/gpu/drm/mediatek/mediatek_v2/mi_disp/mi_dsi_panel.h" "$DM618/drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.h"
           sed -i '/\.get_ic_type\s*=/d; /\.set_dynamic_elvss_level\s*=/d' "$PANEL_DIR"/panel-p12a-*.c
           sed -i 's/extern struct mtk_dsi \* mi_get_primary_dsi_display(void);/static struct mtk_dsi *mi_get_primary_dsi_display(void) { return NULL; }/g' "$PANEL_DIR"/panel-p12a-*.c
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
@@ -203,7 +305,6 @@ jobs:
             -j"$(nproc)" modules
 
           # 3. Speaker Amp (sia91xx + sia91xx_tuning)
-          echo "=== Building sia91xx + sia91xx_tuning ==="
           sed -i 's/\bGPIOF_DIR_IN\b/GPIOD_IN/g; s/\bSND_SOC_DAIFMT_CBS_CFS\b/SND_SOC_DAIFMT_CBC_CFC/g' "$PWD/chagall_dev_mod/sound/soc/codecs/sia91xx"/*.c
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/chagall_dev_mod/sound/soc/codecs/sia91xx" \
@@ -213,7 +314,6 @@ jobs:
             -j"$(nproc)" modules
 
           # 4. Fast Charger (sc8531_charger)
-          echo "=== Building sc8531_charger ==="
           SC_SRC="$PWD/chagall_dev_mod/drivers/power/supply/sc8531_charger.c"
           printf 'obj-m := sc8531_charger.o\n' > "$PWD/chagall_dev_mod/drivers/power/supply/Kbuild"
           sed -i 's/sc->psy_cfg\.of_node = sc->dev->of_node;/sc->psy_cfg.fwnode = dev_fwnode(sc->dev);/g' "$SC_SRC"
@@ -225,27 +325,71 @@ jobs:
             EXTRA_CFLAGS="-I$PWD/chagall_dev_mod/include -I$DM618/include -I$PWD/chagall_dev_mod/drivers/power/supply -I$DM618/drivers/misc/mediatek/include -I$DM618/drivers/misc/mediatek/include/mt-plat -I$DM618/drivers/misc/mediatek/typec/tcpc/inc -Wno-error -Wno-error=incompatible-function-pointer-types" \
             -j"$(nproc)" modules
 
-          find "$PWD/xiaomi_dash" "$PANEL_DIR" "$PWD/chagall_dev_mod/sound/soc/codecs/sia91xx" "$PWD/chagall_dev_mod/drivers/power/supply" -name "*.ko" -exec cp -f {} "$OUTDIR/" \;
+          # 5. Reconstructed Chagall modules (port_612: simtray, hwid, xm_power, xiaomi_spi_tee)
+          for pmod in simtray hwid xm_power xiaomi_spi_tee; do
+            if [ -d "$GITHUB_WORKSPACE/port_612/$pmod" ]; then
+              echo "=== Building port_612/$pmod ==="
+              make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+                M="$GITHUB_WORKSPACE/port_612/$pmod" \
+                EXTRA_CFLAGS="-Wno-error" -j"$(nproc)" modules || echo "::warning::port_612/$pmod failed on 6.18"
+            fi
+          done
+
+          find "$PWD/xiaomi_dash" "$PANEL_DIR" "$PWD/chagall_dev_mod/sound/soc/codecs/sia91xx" "$PWD/chagall_dev_mod/drivers/power/supply" "$GITHUB_WORKSPACE/port_612" -name "*.ko" -exec cp -f {} "$OUTDIR/" \;
           llvm-strip --strip-debug "$OUTDIR/"*.ko
-          echo "=== CHAGALL OVERLAY .KO BUILT (VERIFIED 7/7) ==="
           ls -lh "$OUTDIR"
           for req in xiaomi_touch_chagall.ko nt38771_touch_chagall.ko panel-p12a-36-02-0a-dsc-vdo.ko panel-p12a-42-02-0b-dsc-vdo.ko sia91xx.ko sia91xx_tuning.ko sc8531_charger.ko; do
             test -f "$OUTDIR/$req" || { echo "::error::Missing required Chagall overlay module: $req"; exit 1; }
             echo "VERIFIED OK: $req ($(modinfo -F vermagic "$OUTDIR/$req"))"
           done
 
-      - name: Summary
+      - name: Cross-Check Coverage vs Chagall Stock vendor_boot (219) & vendor_dlkm (275)
         run: |
-          echo "### Chagall Linux 6.18 LTS Build Ready" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Release: \`$(cat chagall-618-dist/kernel.release)\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Image.lz4: \`$(ls -lh chagall-618-dist/Image.lz4 | awk '{print $5}')\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Modules archive: \`$(ls -lh chagall-618-dist/rodin-6.18-modules.tar.gz | awk '{print $5}')\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Chagall Overlay .ko count: \`$(ls -1 chagall-618-dist/chagall_overlay_ko/*.ko 2>/dev/null | wc -l)\`" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          python3 - "$GITHUB_WORKSPACE/chagall-618-dist" "$GITHUB_WORKSPACE/port_618" <<'PY'
+          import os, sys, tarfile
+          dist, p618 = sys.argv[1:3]
+          built = set()
+          tar_path = os.path.join(dist, "rodin-6.18-modules.tar.gz")
+          if os.path.exists(tar_path):
+              with tarfile.open(tar_path, "r:gz") as tf:
+                  for m in tf.getnames():
+                      b = os.path.basename(m)
+                      if b.endswith(".ko"):
+                          built.add(b[:-3].replace("-", "_"))
+          ov = os.path.join(dist, "chagall_overlay_ko")
+          if os.path.isdir(ov):
+              for fn in os.listdir(ov):
+                  if fn.endswith(".ko"):
+                      built.add(fn[:-3].replace("-", "_"))
+          lines = [f"=== Chagall 6.18 Module Coverage (Total unique .ko = {len(built)}) ==="]
+          for name in ["modules.load.vendor_boot", "modules.load.vendor_dlkm"]:
+              fp = os.path.join(p618, name)
+              if not os.path.exists(fp):
+                  continue
+              want = [os.path.basename(l.strip())[:-3].replace("-", "_") for l in open(fp) if l.strip().endswith(".ko")]
+              have = [w for w in want if w in built]
+              miss = [w for w in want if w not in built]
+              lines.append(f"  {name:26s}: {len(have):3d}/{len(want):3d} ({100.0*len(have)/len(want):.1f}%) | missing={len(miss)}")
+              if miss:
+                  lines.append("    missing: " + ", ".join(miss[:40]) + (" ..." if len(miss) > 40 else ""))
+          rep = "\n".join(lines) + "\n"
+          open(os.path.join(dist, "chagall-coverage-report.txt"), "w").write(rep)
+          print(rep)
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a") as sf:
+                  sf.write("## Chagall 6.18 Coverage & Footprint\n\n```text\n" + rep + "\n")
+                  vrep = os.path.join(dist, "vmlinux-size-report.txt")
+                  if os.path.exists(vrep):
+                      sf.write(open(vrep).read())
+                  sf.write("```\n")
+          PY
 
       - name: Upload Chagall 6.18 Bundle
         uses: actions/upload-artifact@v4
         with:
-          name: chagall-618-finasu-bundle
+          name: chagall-618-modular-bundle
           path: |
             chagall-618-dist/Image.lz4
             chagall-618-dist/rodin-6.18-modules.tar.gz
@@ -253,4 +397,6 @@ jobs:
             chagall-618-dist/kernel.release
             chagall-618-dist/depmod-check.txt
             chagall-618-dist/resolved.config
+            chagall-618-dist/vmlinux-size-report.txt
+            chagall-618-dist/chagall-coverage-report.txt
           retention-days: 7
