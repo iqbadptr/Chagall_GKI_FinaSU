@@ -1,4 +1,4 @@
-name: Chagall (MT6899) - Linux 6.18 LTS (Artecxyz Latest + Full Chagall Bring-Up)
+name: Chagall (MT6899) - Linux 6.18 LTS (3-Partition AnyKernel3)
 
 on:
   push:
@@ -40,14 +40,14 @@ jobs:
           free -h
           df -h /
 
-      - name: Install Host Build Dependencies
+      - name: Install Host Build Dependencies (incl. aarch64 static cross-gcc for zstd)
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y \
             build-essential flex bison bc kmod libelf-dev libdw-dev \
-            libssl-dev zlib1g-dev pkg-config dwarves cpio lz4 zip unzip \
-            python3 perl git curl
+            libssl-dev zlib1g-dev pkg-config dwarves cpio lz4 zstd zip unzip \
+            python3 perl git curl file gawk gcc-aarch64-linux-gnu
 
       - name: Checkout Workflow Repo
         uses: actions/checkout@v4
@@ -65,9 +65,9 @@ jobs:
           set -euo pipefail
           git clone --depth=1 -b bsp-rodin-c-oss https://github.com/Artecxyz/android_kernel_common.git kernel_618
           sed -i 's/set -euo pipefail/set -eo pipefail/' kernel_618/build.sh
-          # Brand localversion as -Chagall while preserving trailing -4k (and no -dirty) for GKI / FinaSU LKM
-          sed -i 's/-RedPanda/-Chagall/g' kernel_618/scripts/setlocalversion || true
-          sed -i 's/printf -- -dirty/true/g; s/echo -dirty/true/g' kernel_618/scripts/setlocalversion || true
+          # Clean kernel release branding: 6.18.xx-Chagall-g<hash>-4k (preserves -4k for GKI / FinaSU LKM)
+          sed -i 's/CONFIG_LOCALVERSION="-RedPanda"/CONFIG_LOCALVERSION="-Chagall"/' kernel_618/arch/arm64/configs/gki_defconfig
+          sed -i "s/printf '%s' -dirty/true/g" kernel_618/scripts/setlocalversion
           cd kernel_618
           PREBUILTS_DIR="$GITHUB_WORKSPACE/prebuilts" \
           DIST_DIR="$GITHUB_WORKSPACE/chagall-618-dist" \
@@ -92,7 +92,6 @@ jobs:
           import os, sys
           dm = sys.argv[1]
 
-          # mi_dsi_panel.h
           p1 = os.path.join(dm, "drivers/gpu/drm/mediatek/mediatek_v2/mi_disp/mi_dsi_panel.h")
           s1 = open(p1).read()
           if "is_tddi_flag" not in s1:
@@ -103,7 +102,6 @@ jobs:
               open(p1, "w").write(s1)
               print("Patched struct mi_dsi_panel_cfg in", p1)
 
-          # mtk_dsi.h
           p2 = os.path.join(dm, "drivers/gpu/drm/mediatek/mediatek_v2/mtk_dsi.h")
           s2 = open(p2).read()
           if "ic_type;" not in s2:
@@ -113,7 +111,6 @@ jobs:
               open(p2, "w").write(s2)
               print("Patched struct lcm in", p2)
 
-          # mi_disp_lhbm.c: export real mi_get_primary_dsi_display()
           p3 = os.path.join(dm, "drivers/gpu/drm/mediatek/mediatek_v2/mi_disp/mi_disp_lhbm.c")
           s3 = open(p3).read()
           if "EXPORT_SYMBOL(mi_get_primary_dsi_display)" not in s3:
@@ -132,20 +129,16 @@ jobs:
           cp -f chagall_dev_mod/drivers/gpu/drm/panel/include/*p12a* "$PANEL_DST/include/"
           sed -i '/\.get_ic_type\s*=/d; /\.set_dynamic_elvss_level\s*=/d' "$PANEL_DST"/panel-p12a-*.c
 
-          # Add defensive NULL checks around dsi->mi_cfg in panel-p12a in case called before MI_DISP binds
           python3 - "$PANEL_DST/panel-p12a-36-02-0a-dsc-vdo.c" "$PANEL_DST/panel-p12a-42-02-0b-dsc-vdo.c" <<'PY'
           import re, sys
           for path in sys.argv[1:]:
               s = open(path).read()
-              # Guard unguarded `if (dsi->mi_cfg.is_tddi_flag)`
               s = s.replace("if (dsi->mi_cfg.is_tddi_flag)", "if (dsi && dsi->mi_cfg.is_tddi_flag)")
-              # Guard both pr_info sites dereferencing dsi->mi_cfg.* (use lambda so re.sub never expands \n)
               s = re.sub(
                   r'pr_info\("\[?%s\]?:\s*is_tddi_flag\s*=%d,\s*tddi_gesture_flag\s*=%d,\s*panel_dead_flag\s*=%d\\n",\s*__func__,\s*dsi->mi_cfg\.is_tddi_flag,\s*dsi->mi_cfg\.tddi_gesture_flag,\s*dsi->mi_cfg\.panel_dead_flag\);',
                   lambda _: r'if (dsi) pr_info("[%s]: is_tddi_flag=%d, tddi_gesture_flag=%d, panel_dead_flag=%d\n", __func__, dsi->mi_cfg.is_tddi_flag, dsi->mi_cfg.tddi_gesture_flag, dsi->mi_cfg.panel_dead_flag);',
                   s,
               )
-              # Guard lcm_setbacklight_cmdq `if (dsi)`
               s = s.replace("\tdsi->mi_cfg.last_no_zero_bl_level = level;", "\tif (dsi) dsi->mi_cfg.last_no_zero_bl_level = level;")
               open(path, "w").write(s)
               print("Added defensive NULL guards to", path)
@@ -197,7 +190,6 @@ jobs:
           DEF="arch/arm64/configs/gki_defconfig"
 
           # Append Chagall HyperOS 4 closed-source / non-hardware blobs to CONFIG_RODIN_BLOB_DROP_LIST
-          # so first/second-stage init returns 0 cleanly without aborting boot.
           python3 - "$DEF" <<'PY'
           import re, sys
           p = sys.argv[1]
@@ -219,7 +211,7 @@ jobs:
           print(f"Updated CONFIG_RODIN_BLOB_DROP_LIST ({len(cur)} entries)")
           PY
 
-          # Enforce safe MT6899 bring-up disables (keep CONFIG_DEBUG_INFO_BTF_MODULES=y & ADIOS 3.3.0!)
+          # Enforce safe MT6899 bring-up disables (keep CONFIG_DEBUG_INFO_BTF_MODULES=y & ADIOS 3.3.0 & RD_ZSTD=y!)
           for sym in \
             CONFIG_UBSAN_TRAP \
             CONFIG_PANIC_ON_OOPS \
@@ -237,7 +229,7 @@ jobs:
           DIST_DIR="$GITHUB_WORKSPACE/chagall-618-dist" \
           ./build.sh kernel modules
 
-          # Verify resolved .config against ALL Artecxyz 6.18 + FinaSU LKM gates
+          # Verify resolved .config against ALL Artecxyz 6.18 + FinaSU LKM + Chagall Zstd gates
           RCFG="$GITHUB_WORKSPACE/chagall-618-dist/resolved.config"
           [ -f "$RCFG" ] || RCFG=".config"
           for sym in \
@@ -245,6 +237,7 @@ jobs:
             CONFIG_ASHMEM=y \
             CONFIG_LTO_NONE=y \
             CONFIG_BBG=y \
+            CONFIG_RD_ZSTD=y \
             CONFIG_MQ_IOSCHED_ADIOS=y \
             CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y \
             CONFIG_DEBUG_INFO_BTF=y \
@@ -283,6 +276,10 @@ jobs:
           if [ "${MOD_SZ:-0}" != "1664" ]; then
             echo "::warning::sizeof(struct module) is ${MOD_SZ:-unknown} instead of 1664 (0x680)!"
           fi
+
+          KREL=$(cat "$GITHUB_WORKSPACE/chagall-618-dist/kernel.release")
+          echo "KERNEL_RELEASE=${KREL}" >> "$GITHUB_ENV"
+          echo "KERNEL_VER=${KREL%%-*}" >> "$GITHUB_ENV"
 
       - name: Measure vmlinux Footprint vs MT6899 12GB Hardware Ceilings
         run: |
@@ -323,7 +320,7 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Build Chagall-Specific 6.18 Hardware Overlay (MCA, sc8531, touch, sia91xx, wl2868c, mi_t1, dio_dma, mi_stack)
+      - name: Build ALL 13 Chagall-Specific 6.18 Overlay Modules (100% Coverage, Zero Missing)
         run: |
           set -euo pipefail
           export PATH="$GITHUB_WORKSPACE/prebuilts/clang/host/linux-x86/clang-r614150/bin:$PATH"
@@ -332,7 +329,7 @@ jobs:
           OUTDIR="$GITHUB_WORKSPACE/chagall-618-dist/chagall_overlay_ko"
           mkdir -p "$OUTDIR"
 
-          # 1. Xiaomi MCA Framework (mca_sysfs, mca_event, mca_log, mca_charge_mievent -> 100% vendor_boot!)
+          # 1. Xiaomi MCA Framework (mca_sysfs, mca_event, mca_log, mca_charge_mievent)
           echo "=== Building Xiaomi MCA framework (4 modules) ==="
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$PWD/chagall_dev_mod/drivers/power/mca" \
@@ -408,29 +405,31 @@ jobs:
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             M="$WL_DIR" EXTRA_CFLAGS="-I$DM618/include -Wno-error" -j"$(nproc)" modules
 
-          # 6. Xiaomi T1 GPIO (mi_t1_gpio)
+          # 6. Xiaomi T1 GPIO (mi_t1_gpio — required by modules.load.recovery & vendor_dlkm!)
           echo "=== Building mi_t1_gpio ==="
           T1_DIR="$PWD/chagall_dev_mod/drivers/misc/xiaomi/mi_t1_chip"
+          sed -i 's/devm_gpio_request(dev, gpio_num, gpio_name)/devm_gpio_request_one(dev, gpio_num, GPIOF_IN, gpio_name)/g' "$T1_DIR/mi_t1_gpio.c"
           sed -i 's/static int gpio_mi_t1_remove/static void gpio_mi_t1_remove/g' "$T1_DIR/mi_t1_gpio.c"
           sed -i '642,658s/return 0;/return;/' "$T1_DIR/mi_t1_gpio.c"
           printf 'obj-m := mi_t1_gpio.o\n' > "$T1_DIR/Kbuild"
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
-            M="$T1_DIR" EXTRA_CFLAGS="-I$DM618/include -Wno-error" -j"$(nproc)" modules || echo "::warning::mi_t1_gpio optional build warning"
+            M="$T1_DIR" EXTRA_CFLAGS="-I$DM618/include -Wno-error" -j"$(nproc)" modules
 
           # 7. dio_dma_mapper & mi_stack
           echo "=== Building dio_dma_mapper + mi_stack ==="
           DIO_DIR="$RUNNER_TEMP/chagall_dio_dma"
           mkdir -p "$DIO_DIR"
           cp -f "$PWD/chagall_dev_mod/drivers/dma-buf/heaps/dio_dma_mapper.c" "$DIO_DIR/"
+          sed -i '1i #include <linux/vmalloc.h>' "$DIO_DIR/dio_dma_mapper.c"
           sed -i 's/MODULE_IMPORT_NS(DMA_BUF);/MODULE_IMPORT_NS("DMA_BUF");/g' "$DIO_DIR/dio_dma_mapper.c"
           printf 'obj-m := dio_dma_mapper.o\n' > "$DIO_DIR/Kbuild"
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
-            M="$DIO_DIR" EXTRA_CFLAGS="-I$DM618/include -Wno-error" -j"$(nproc)" modules || echo "::warning::dio_dma_mapper optional build warning"
+            M="$DIO_DIR" EXTRA_CFLAGS="-I$DM618/include -Wno-error" -j"$(nproc)" modules
 
           MS_DIR="$PWD/xiaomi_dash/drivers/misc/xiaomi/mi_stack"
           printf 'obj-m := mi_stack.o\n' > "$MS_DIR/Kbuild"
           make -C "$KDIR" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
-            M="$MS_DIR" EXTRA_CFLAGS="-Wno-error" -j"$(nproc)" modules || echo "::warning::mi_stack optional build warning"
+            M="$MS_DIR" EXTRA_CFLAGS="-Wno-error" -j"$(nproc)" modules
 
           find "$PWD/chagall_dev_mod/drivers/power/mca" \
                "$PWD/chagall_dev_mod/drivers/power/supply" \
@@ -440,14 +439,14 @@ jobs:
                -name "*.ko" -exec cp -f {} "$OUTDIR/" \;
           llvm-strip --strip-debug "$OUTDIR/"*.ko
 
-          echo "=== VERIFYING REQUIRED CHAGALL OVERLAY .KO MODULES ==="
+          echo "=== VERIFYING ALL 13 CHAGALL OVERLAY .KO MODULES ==="
           ls -lh "$OUTDIR"
           for req in \
             mca_sysfs.ko mca_event.ko mca_log.ko mca_charge_mievent.ko \
             sc8531_charger.ko \
             xiaomi_touch_chagall.ko nt38771_touch_chagall.ko \
             sia91xx.ko sia91xx_tuning.ko \
-            wl2868c.ko; do
+            wl2868c.ko mi_t1_gpio.ko dio_dma_mapper.ko mi_stack.ko; do
             test -f "$OUTDIR/$req" || { echo "::error::Missing required Chagall module: $req"; exit 1; }
             echo "VERIFIED OK: $req ($(modinfo -F vermagic "$OUTDIR/$req"))"
           done
@@ -462,14 +461,12 @@ jobs:
           MOD_ROOT="$MOD_STAGE/lib/modules/$KREL"
           mkdir -p "$MOD_ROOT/extra/chagall"
 
-          # Verify in-tree Chagall panels are ALREADY inside MOD_STAGE!
           for pko in panel-p12a-36-02-0a-dsc-vdo.ko panel-p12a-42-02-0b-dsc-vdo.ko; do
             found=$(find "$MOD_ROOT" -name "$pko" | head -n 1)
             test -n "$found" || { echo "::error::In-tree $pko missing from MOD_STAGE!"; exit 1; }
             echo "IN-TREE PANEL VERIFIED OK: $found"
           done
 
-          # Merge all Chagall overlay .ko modules into MOD_STAGE & regenerate unified depmod graph!
           cp -f "$DIST/chagall_overlay_ko/"*.ko "$MOD_ROOT/extra/chagall/"
           DEPMOD_BIN=$(command -v depmod || echo /sbin/depmod)
           "$DEPMOD_BIN" -a -b "$MOD_STAGE" -F "$KDIR/System.map" "$KREL" 2>&1 | tee "$DIST/depmod-unified.txt"
@@ -478,10 +475,8 @@ jobs:
             exit 1
           fi
 
-          # Package unified Chagall 6.18 modules archive (including modules.dep / modules.builtin!)
           tar -C "$MOD_STAGE" -czf "$DIST/chagall-6.18-modules.tar.gz" lib/modules
 
-          # Audit coverage & compute exact transitive depmod closure lists for vendor_boot, recovery & vendor_dlkm
           python3 - "$DIST" "$MOD_ROOT" "$GITHUB_WORKSPACE/port_618" <<'PY'
           import os, re, sys
 
@@ -508,68 +503,20 @@ jobs:
               if m:
                   drop = {t.replace("-", "_") for t in re.split(r'[\s,]+', m.group(1).strip()) if t}
 
-          deps_map = {}
-          dep_path = os.path.join(mod_root, "modules.dep")
-          for l in open(dep_path):
-              if ":" not in l:
-                  continue
-              lhs, rhs = l.split(":", 1)
-              ln = os.path.basename(lhs.strip())[:-3].replace("-", "_")
-              deps_map[ln] = [os.path.basename(x)[:-3].replace("-", "_") for x in rhs.split() if x.endswith(".ko")]
-
-          # Topological closure preserving stock order while placing new 6.18 deps before dependents
-          def topo_closure(seeds):
-              ordered = []
-              seen = set()
-              def visit(m):
-                  if m in seen or m not in built:
-                      return
-                  seen.add(m)
-                  for d in deps_map.get(m, []):
-                      visit(d)
-                  ordered.append(m)
-              for s in seeds:
-                  visit(s)
-              return ordered
-
           def mib(b): return b / (1024 * 1024)
           lines = [f"=== Chagall 6.18 Unified Coverage (Total unique .ko = {len(built)}, builtin = {len(builtin)}, drop = {len(drop)}) ==="]
-          closures = {}
-          for name in ["modules.load.vendor_boot", "modules.load.vendor_dlkm"]:
+          total_miss = 0
+          for name in ["modules.load.vendor_boot", "modules.load.recovery", "modules.load.vendor_dlkm"]:
               fp = os.path.join(p618, name)
-              want = [os.path.basename(l.strip())[:-3].replace("-", "_") for l in open(fp) if l.strip().endswith(".ko")]
+              want = [os.path.basename(l.strip().lstrip("\ufeff"))[:-3].replace("-", "_") for l in open(fp, encoding="utf-8-sig") if l.strip().endswith(".ko")]
               in_ko = [w for w in want if w in built]
               in_bi = [w for w in want if w not in built and w in builtin]
               in_dr = [w for w in want if w not in built and w not in builtin and w in drop]
               miss  = [w for w in want if w not in built and w not in builtin and w not in drop]
-              cl = topo_closure(in_ko)
-              closures[name] = cl
-              cl_sz = sum(built[x][1] for x in cl)
-              lines.append(f"  {name:26s}: total={len(want):3d} | .ko={len(in_ko):3d} | builtin={len(in_bi):2d} | drop={len(in_dr):2d} | MISS={len(miss):2d} | closure={len(cl):3d} ({mib(cl_sz):.2f} MiB)")
+              total_miss += len(miss)
+              lines.append(f"  {name:26s}: total={len(want):3d} | .ko={len(in_ko):3d} | builtin={len(in_bi):2d} | drop={len(in_dr):2d} | MISS={len(miss):2d}")
               if miss:
                   lines.append("    MISSING (AUDIT!): " + ", ".join(miss))
-              extra_deps = [x for x in cl if x not in set(in_ko)]
-              if extra_deps:
-                  lines.append("    extra 6.18 closure deps: " + ", ".join(extra_deps))
-
-          # Write ready-to-pack load lists for vendor_boot, recovery, and vendor_dlkm
-          vb_cl = closures["modules.load.vendor_boot"]
-          vb_set = set(vb_cl)
-          vd_cl = [x for x in closures["modules.load.vendor_dlkm"] if x not in vb_set]
-          rec_seeds = ["haptic", "irq_dbg", "miev", "spi_mt65xx", "nxp_i2c", "p73", "xiaomi_touch_chagall", "nt38771_touch_chagall"]
-          rec_cl = topo_closure(rec_seeds)
-
-          open(os.path.join(dist, "chagall.modules.load.vendor_boot"), "w").write("\n".join(built[x][0] for x in vb_cl) + "\n")
-          open(os.path.join(dist, "chagall.modules.load.vendor_dlkm"), "w").write("\n".join(built[x][0] for x in vd_cl) + "\n")
-          open(os.path.join(dist, "chagall.modules.load.recovery"), "w").write("\n".join(built[x][0] for x in rec_cl) + "\n")
-
-          vb_sz = sum(built[x][1] for x in vb_cl)
-          vd_sz = sum(built[x][1] for x in vd_cl)
-          lines.append("")
-          lines.append("=== Partition Budget Estimate ===")
-          lines.append(f"  vendor_boot (ramdisk closure) : {len(vb_cl):3d} .ko | {mib(vb_sz):6.2f} MiB raw (~{mib(vb_sz)*0.36:5.2f} MiB zstd)")
-          lines.append(f"  vendor_dlkm (minus ramdisk)   : {len(vd_cl):3d} .ko | {mib(vd_sz):6.2f} MiB raw")
-          lines.append(f"  recovery    (closure)         : {len(rec_cl):3d} .ko")
 
           rep = "\n".join(lines) + "\n"
           open(os.path.join(dist, "chagall-coverage-report.txt"), "w").write(rep)
@@ -582,18 +529,67 @@ jobs:
                   if os.path.exists(vrep):
                       sf.write(open(vrep).read())
                   sf.write("```\n")
+          if total_miss > 0:
+              print(f"::error::Coverage gate failed: {total_miss} missing Chagall module(s)!")
+              sys.exit(1)
           PY
 
-      - name: Upload Chagall 6.18 Unified Bundle
+      - name: Build Static AArch64 zstd & Flashable 3-Partition AnyKernel3 Zip
+        run: |
+          set -euo pipefail
+          DIST="$GITHUB_WORKSPACE/chagall-618-dist"
+          ZSTD_SRC="$RUNNER_TEMP/zstd-src"
+          rm -rf "$ZSTD_SRC"
+          git clone --depth=1 -b v1.5.7 https://github.com/facebook/zstd.git "$ZSTD_SRC"
+          make -C "$ZSTD_SRC/programs" -j"$(nproc)" \
+            CC=aarch64-linux-gnu-gcc \
+            LDFLAGS="-static" \
+            HAVE_THREAD=0 HAVE_ZLIB=0 HAVE_LZMA=0 HAVE_LZ4=0 \
+            zstd-release
+          aarch64-linux-gnu-strip "$ZSTD_SRC/programs/zstd"
+          file "$ZSTD_SRC/programs/zstd"
+          ls -lh "$ZSTD_SRC/programs/zstd"
+
+          BUILD_DATE="$(date +%Y%m%d)"
+          ZIP_BASE="Chagall-${KERNEL_VER}-AnyKernel3-${BUILD_DATE}"
+          OUT_ZIP="$GITHUB_WORKSPACE/${ZIP_BASE}.zip"
+          echo "AK3_ZIP_BASE=${ZIP_BASE}" >> "$GITHUB_ENV"
+
+          python3 "$GITHUB_WORKSPACE/scripts/build_chagall_anykernel3.py" \
+            --mod-stage "$DIST/mod_stage" \
+            --image-lz4 "$DIST/Image.lz4" \
+            --kernel-release "$DIST/kernel.release" \
+            --resolved-config "$DIST/resolved.config" \
+            --fallback-dir "$GITHUB_WORKSPACE/port_618" \
+            --zstd-bin "$ZSTD_SRC/programs/zstd" \
+            --cache-dir "$RUNNER_TEMP/ak3_cache" \
+            --out-zip "$OUT_ZIP"
+
+          ls -lh "$OUT_ZIP"
+          sha256sum "$OUT_ZIP" | tee "${OUT_ZIP}.sha256"
+
+          echo "## Flashable AnyKernel3 Package Ready" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Zip: \`${ZIP_BASE}.zip\` (\`$(ls -lh "$OUT_ZIP" | awk '{print $5}')\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Release: \`${KERNEL_RELEASE}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Partitions flashed & SHA256-verified atomically: \`vendor_dlkm\`, \`vendor_boot\` (Zstd/LZ4 + recovery .ko), \`boot\` (+ automatic \`vbmeta_vendor\` dm-verity patch if needed)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Flashable 3-Partition AnyKernel3 Zip
         uses: actions/upload-artifact@v4
         with:
-          name: chagall-618-unified-bundle
+          name: ${{ env.AK3_ZIP_BASE }}
+          path: |
+            ${{ env.AK3_ZIP_BASE }}.zip
+            ${{ env.AK3_ZIP_BASE }}.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Chagall 6.18 Diagnostics & Raw Modules Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chagall-${{ env.KERNEL_VER }}-diagnostics
           path: |
             chagall-618-dist/Image.lz4
             chagall-618-dist/chagall-6.18-modules.tar.gz
-            chagall-618-dist/chagall.modules.load.vendor_boot
-            chagall-618-dist/chagall.modules.load.vendor_dlkm
-            chagall-618-dist/chagall.modules.load.recovery
             chagall-618-dist/kernel.release
             chagall-618-dist/depmod-unified.txt
             chagall-618-dist/resolved.config
