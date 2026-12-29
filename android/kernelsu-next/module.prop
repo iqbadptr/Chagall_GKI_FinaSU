@@ -1,0 +1,6 @@
+id=nees_rodin_essential_backend
+name=Chagall Tweaks (Rust + Flutter AOT)
+version=v1.18.5
+versionCode=11805
+author=Adi Putra (ported from NEESCHAL-3/Rodin-Essential)
+description=Native Rust daemon and Flutter 3.44.9 Full AOT hardware control suite adapted for Xiaomi 17T (chagall · MT6899 Dimensity 8500-Ultra).
