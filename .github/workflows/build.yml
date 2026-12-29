@@ -357,7 +357,7 @@ jobs:
           [ "${{ inputs.use_smartutil }}" = "true" ] && AK3_GOVS="${AK3_GOVS}, Smartutil v0.3.0"
 
           AK3_NET="Stock"
-          [ "${{ inputs.use_net_enhance }}" = "true" ] && AK3_NET="BBRv3 + FQ"
+          [ "${{ inputs.use_net_enhance }}" = "true" ] && AK3_NET="BBRv3 + FQ/CAKE + TTL/HL"
 
           AK3_EXTRAS=""
           [ "${{ inputs.use_boeffla }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }Boeffla v1.1.0"

@@ -1453,6 +1453,14 @@ for old_t, new_t in tcp_repls:
         tt = tt.replace(old_t, new_t, 1)
         print(f"NET fix: {new_t}")
 open(tf, "w").write(tt)
+
+# 7) arch/arm64/Makefile: Cortex-A720 pipeline tuning for MT6899 ARMv9.2 (100% KMI-safe, zero ABI change)
+amf = os.path.join(cdir, "arch/arm64/Makefile")
+am = open(amf).read()
+if "-mtune=cortex-a720" not in am:
+    am += "\n# Chagall MT6899 ARMv9.2 pipeline tuning (KMI-safe)\nKBUILD_CFLAGS += $(call cc-option,-mtune=cortex-a720)\n"
+    open(amf, "w").write(am)
+    print("ARCH fix: added -mtune=cortex-a720 via cc-option in arch/arm64/Makefile")
 PYEOF
 
 enable_kcfg_if_defined() {
@@ -1480,6 +1488,8 @@ EOF
 
 for extra_cfg in \
   CONFIG_SYN_COOKIES \
+  CONFIG_NET_SCH_CAKE \
+  CONFIG_NETFILTER_XT_TARGET_HL \
   CONFIG_BPF_UNPRIV_DEFAULT_OFF \
   CONFIG_NTFS3_FS \
   CONFIG_INPUT_JOYSTICK \
@@ -1492,7 +1502,7 @@ for extra_cfg in \
   enable_kcfg_if_defined "$extra_cfg"
 done
 
-summary_ok "Battery, Gaming & Network Defaults" "WQ_POWER_EFFICIENT=y, MGLRU=default-off(KMI-safe), page_cluster=0, compaction=10, FQ+SYN_COOKIES+TCP low-latency, BPF_UNPRIV_OFF, Gamepad+NTFS3"
+summary_ok "Battery, Gaming & Network Defaults" "WQ_POWER_EFFICIENT=y, MGLRU=default-off(KMI-safe), page_cluster=0, compaction=10, Cortex-A720 tune, FQ+CAKE+TTL/HL+SYN_COOKIES+TCP low-latency, BPF_UNPRIV_OFF, Gamepad+NTFS3"
 
 # ==============================================================================
 # 6. Disable TCP BIC so ColorOS init cannot override BBRv3 -> bic
