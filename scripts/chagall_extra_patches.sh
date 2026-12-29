@@ -1431,13 +1431,16 @@ if "page_cluster = 3;" in sw:
     open(swf, "w").write(sw)
     print("VM fix: page_cluster -> 0 in mm/swap.c")
 
-# 5) mm/vmscan.c: vfs_cache_pressure = 60 (keep inode/dentry cache warm from PID 0; compaction stays optimal 20)
-vsf_txt = open(vsf).read()
-old_vfs = "int sysctl_vfs_cache_pressure __read_mostly = 100;"
-new_vfs = "int sysctl_vfs_cache_pressure __read_mostly = 60;"
-if old_vfs in vsf_txt:
-    open(vsf, "w").write(vsf_txt.replace(old_vfs, new_vfs, 1))
-    print("VM fix: sysctl_vfs_cache_pressure -> 60 in mm/vmscan.c")
+# 5) fs/dcache.c: vfs_cache_pressure = 60 (keep inode/dentry cache warm from PID 0; compaction stays optimal 20)
+for vfs_rel in ("fs/dcache.c", "mm/vmscan.c"):
+    vfp = os.path.join(cdir, vfs_rel)
+    if os.path.isfile(vfp):
+        vft = open(vfp).read()
+        old_vfs = "int sysctl_vfs_cache_pressure __read_mostly = 100;"
+        new_vfs = "int sysctl_vfs_cache_pressure __read_mostly = 60;"
+        if old_vfs in vft:
+            open(vfp, "w").write(vft.replace(old_vfs, new_vfs, 1))
+            print(f"VM fix: sysctl_vfs_cache_pressure -> 60 in {vfs_rel}")
 
 # 6) net/ipv4/tcp_ipv4.c: TCP low-latency gaming defaults (TFO=3, ECN=2, slow_start=0, notsent_lowat=128KB, mtu_probing=1)
 tf = os.path.join(cdir, "net/ipv4/tcp_ipv4.c")

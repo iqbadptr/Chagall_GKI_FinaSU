@@ -226,13 +226,29 @@ jobs:
           remove_dotnet: true
           remove_haskell: true
           remove_tool_cache: true
-          remove_swap: true
+          remove_swap: false
           remove_packages: "azure-cli google-cloud-cli microsoft-edge-stable google-chrome-stable firefox postgresql* temurin-* *llvm* mysql* dotnet-sdk-*"
           remove_packages_one_command: true
           remove_folders: "/usr/share/swift /usr/share/miniconda /usr/share/az* /usr/local/lib/node_modules /usr/local/share/chromium /usr/local/share/powershell /usr/local/julia /usr/local/aws-cli /usr/local/aws-sam-cli /usr/share/gradle"
           rm_cmd: "rmz"
           rmz_version: "3.1.1"
           testing: false
+
+      - name: 配置 12GB Swap 防护 (Full-LTO 内存保护)
+        run: |
+          echo "=== 当前内存与 Swap 状态 ==="
+          free -h
+          SWAP_MB=$(free -m | awk '/^Swap:/{print $2}')
+          if [ "${SWAP_MB:-0}" -lt 11000 ]; then
+            NEED_GB=12
+            echo "创建 ${NEED_GB}GB 高速 NVMe swapfile 防止 ld.lld Full-LTO + DWARF5 OOM..."
+            sudo fallocate -l ${NEED_GB}G /swapfile_lto || sudo dd if=/dev/zero of=/swapfile_lto bs=1M count=$((NEED_GB * 1024))
+            sudo chmod 600 /swapfile_lto
+            sudo mkswap /swapfile_lto
+            sudo swapon -p 10 /swapfile_lto
+          fi
+          sudo sysctl -w vm.swappiness=30 >/dev/null 2>&1 || true
+          free -h
 
       - name: 检出代码仓库
         uses: actions/checkout@v7
@@ -275,18 +291,23 @@ jobs:
 
       - name: 安装编译依赖
         run: |
+          mkdir -p ~/.cache/bazel ~/.cache/aosp-clean
           sudo apt-get update
-          sudo apt-get install -y ccache python3 git curl build-essential libssl-dev bison flex libelf-dev dwarves lz4
+          sudo apt-get install -y python3 git curl build-essential libssl-dev bison flex libelf-dev dwarves lz4 zstd
+          if [ "${{ inputs.android_version }}" = "android12" ] || [ "${{ inputs.android_version }}" = "android13" ]; then
+            sudo apt-get install -y ccache
+          fi
 
       - name: 配置 ccache
+        if: inputs.android_version == 'android12' || inputs.android_version == 'android13'
         run: |
-          mkdir -p ~/.cache/bazel
           ccache --version
           ccache --max-size=2G
           ccache --set-config=compression=true
           echo "CCACHE_DIR=$HOME/.ccache" >> $GITHUB_ENV
 
       - name: 恢复 ccache 缓存
+        if: inputs.android_version == 'android12' || inputs.android_version == 'android13'
         uses: actions/cache@v5
         with:
           path: ~/.ccache
@@ -294,16 +315,34 @@ jobs:
           restore-keys: |
             ${{ inputs.android_version }}-${{ inputs.kernel_version }}-${{ inputs.sub_level }}-ccache-
 
-      # 仅 6.1+ 走 bazel 构建，持久化 --disk_cache 目录以加速后续构建
+      # 仅 6.1+ 走 bazel 构建，持久化 --disk_cache 目录以加速后续构建（按 LTO 模式隔离缓存）
       - name: 恢复 bazel 磁盘缓存
         if: inputs.android_version != 'android12' && inputs.android_version != 'android13'
         uses: actions/cache@v5
         with:
           path: ~/.cache/bazel
-          key: ${{ inputs.android_version }}-${{ inputs.kernel_version }}-${{ inputs.sub_level }}-bazel-${{ github.sha }}
+          key: ${{ inputs.android_version }}-${{ inputs.kernel_version }}-${{ inputs.sub_level }}-bazel-${{ inputs.lto_mode || 'thin' }}-${{ github.sha }}
           restore-keys: |
+            ${{ inputs.android_version }}-${{ inputs.kernel_version }}-${{ inputs.sub_level }}-bazel-${{ inputs.lto_mode || 'thin' }}-
             ${{ inputs.android_version }}-${{ inputs.kernel_version }}-${{ inputs.sub_level }}-bazel-
             ${{ inputs.android_version }}-${{ inputs.kernel_version }}-bazel-
+
+      - name: 解析上游 AOSP 内核源码修订哈希 (用于源码缓存键)
+        id: aosp_rev
+        run: |
+          FORMATTED_BRANCH="${{ inputs.android_version }}-${{ inputs.kernel_version }}-${{ inputs.os_patch_level }}"
+          SHA=$(git ls-remote https://android.googlesource.com/kernel/common "${FORMATTED_BRANCH}" 2>/dev/null | awk 'NR==1{print substr($1,1,12)}' || true)
+          [ -z "$SHA" ] && SHA="${{ inputs.sub_level }}"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "上游 AOSP 分支 ${FORMATTED_BRANCH} HEAD: $SHA"
+
+      - name: 恢复 AOSP 纯净内核源码缓存 (命中后免去 ~8 分钟 repo sync)
+        id: cache_aosp_src
+        if: inputs.android_version != 'android12' && inputs.android_version != 'android13'
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/aosp-clean
+          key: aosp-clean-${{ inputs.android_version }}-${{ inputs.kernel_version }}-${{ inputs.os_patch_level }}-${{ steps.aosp_rev.outputs.sha }}
           
       - name: 缓存工具链
         id: cache-toolchain
@@ -559,17 +598,31 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
           echo "准备补丁资源..."
-          git clone https://github.com/WildKernels/kernel_patches.git
-          git clone https://github.com/ShirkNeko/SukiSU_patch.git
+          git clone --depth=1 https://github.com/WildKernels/kernel_patches.git
+          if [ "${{ inputs.use_zram }}" = "true" ] || [ "${{ inputs.ksu_variant }}" = "SukiSU-Nova" ]; then
+            git clone --depth=1 https://github.com/ShirkNeko/SukiSU_patch.git
+          fi
           echo "使用当前仓库补丁目录: $ZZH_PATCHES"
           git clone https://github.com/Numbersf/Action-Build.git --depth=1
 
       - name: 初始化并同步内核源码
         working-directory: ${{ env.KERNEL_ROOT }}
         run: |
-          git clone https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-gnu-6.4.1.git gcc
+          if [ "${{ inputs.android_version }}" = "android12" ] || [ "${{ inputs.android_version }}" = "android13" ]; then
+            git clone --depth=1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-gnu-6.4.1.git gcc
+          fi
 
           FORMATTED_BRANCH="${{ inputs.android_version }}-${{ inputs.kernel_version }}-${{ inputs.os_patch_level }}"
+          AOSP_TAR="$HOME/.cache/aosp-clean/tree.tar.zst"
+          if [ -s "$AOSP_TAR" ]; then
+            echo "==> 命中 AOSP 纯净源码缓存 ($AOSP_TAR)，多线程快速解压中..."
+            tar -I 'zstd -d -T0' -xf "$AOSP_TAR" -C "$KERNEL_ROOT"
+            REMOTE_BRANCH="cached-${FORMATTED_BRANCH}"
+            echo "REMOTE_BRANCH=$REMOTE_BRANCH" >> $GITHUB_ENV
+            echo "==> AOSP 纯净源码恢复完成（跳过 repo sync）"
+            exit 0
+          fi
+
           echo "初始化 repo，分支: common-${FORMATTED_BRANCH}"
 
           $REPO init --depth=1 -u https://android.googlesource.com/kernel/manifest -b common-${FORMATTED_BRANCH} --repo-rev=v2.16
@@ -634,6 +687,16 @@ jobs:
           done
 
           echo "REMOTE_BRANCH=$REMOTE_BRANCH" >> $GITHUB_ENV
+
+          if [ "${{ inputs.android_version }}" != "android12" ] && [ "${{ inputs.android_version }}" != "android13" ]; then
+            AOSP_TAR="$HOME/.cache/aosp-clean/tree.tar.zst"
+            if [ ! -s "$AOSP_TAR" ]; then
+              echo "==> 首次同步当前 AOSP 修订，正在打包纯净源码缓存供后续秒级构建复用..."
+              mkdir -p "$HOME/.cache/aosp-clean"
+              tar -I 'zstd -1 -T0' -cf "$AOSP_TAR.tmp" -C "$KERNEL_ROOT" . && mv "$AOSP_TAR.tmp" "$AOSP_TAR"
+              ls -lh "$AOSP_TAR"
+            fi
+          fi
 
       - name: 提取实际子版本号
         run: |
@@ -2143,7 +2206,7 @@ jobs:
                 if [ "$(printf '%s\n' "6.12" "$KVER_NUM" | sort -V | head -1)" = "6.12" ]; then
                   LTO_FLAG="--lto=none"
                 fi
-                tools/bazel build --disk_cache=/home/runner/.cache/bazel --config=fast $LTO_FLAG $FRAG_FLAG //common:kernel_aarch64_dist || exit 1
+                tools/bazel --host_jvm_args=-Xmx1280m build --disk_cache=/home/runner/.cache/bazel --local_ram_resources=14336 --config=fast $LTO_FLAG $FRAG_FLAG //common:kernel_aarch64_dist || exit 1
                 strings ./bazel-bin/common/kernel_aarch64/Image | grep 'Linux version'
               fi
 
