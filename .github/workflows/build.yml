@@ -362,7 +362,7 @@ jobs:
           AK3_EXTRAS=""
           [ "${{ inputs.use_boeffla }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }Boeffla v1.1.0"
           [ "${{ inputs.use_bbg }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }BBG"
-          [ "${{ inputs.use_nomount }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }NoMount v2.4.0"
+          [ "${{ inputs.use_nomount }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }NoMount v2.4.1"
           [ -z "$AK3_EXTRAS" ] && AK3_EXTRAS="Standard"
 
           cat > AnyKernel3/anykernel.sh << AK3EOF
