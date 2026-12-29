@@ -139,10 +139,10 @@ jobs:
               s = open(path).read()
               # Guard unguarded `if (dsi->mi_cfg.is_tddi_flag)`
               s = s.replace("if (dsi->mi_cfg.is_tddi_flag)", "if (dsi && dsi->mi_cfg.is_tddi_flag)")
-              # Guard pr_info dereferencing dsi->mi_cfg.*
+              # Guard both pr_info sites dereferencing dsi->mi_cfg.* (use lambda so re.sub never expands \n)
               s = re.sub(
-                  r'pr_info\("\[%s\]:\s*is_tddi_flag\s*=%d,\s*tddi_gesture_flag\s*=%d,\s*panel_dead_flag\s*=%d\\n",\s*__func__,\s*dsi->mi_cfg\.is_tddi_flag,\s*dsi->mi_cfg\.tddi_gesture_flag,\s*dsi->mi_cfg\.panel_dead_flag\);',
-                  'if (dsi) pr_info("[%s]: is_tddi_flag=%d, tddi_gesture_flag=%d, panel_dead_flag=%d\\n", __func__, dsi->mi_cfg.is_tddi_flag, dsi->mi_cfg.tddi_gesture_flag, dsi->mi_cfg.panel_dead_flag);',
+                  r'pr_info\("\[?%s\]?:\s*is_tddi_flag\s*=%d,\s*tddi_gesture_flag\s*=%d,\s*panel_dead_flag\s*=%d\\n",\s*__func__,\s*dsi->mi_cfg\.is_tddi_flag,\s*dsi->mi_cfg\.tddi_gesture_flag,\s*dsi->mi_cfg\.panel_dead_flag\);',
+                  lambda _: r'if (dsi) pr_info("[%s]: is_tddi_flag=%d, tddi_gesture_flag=%d, panel_dead_flag=%d\n", __func__, dsi->mi_cfg.is_tddi_flag, dsi->mi_cfg.tddi_gesture_flag, dsi->mi_cfg.panel_dead_flag);',
                   s,
               )
               # Guard lcm_setbacklight_cmdq `if (dsi)`
