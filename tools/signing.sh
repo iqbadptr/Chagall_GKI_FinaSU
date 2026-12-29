@@ -32,7 +32,7 @@ rodin_apk_fingerprint() {
     local -a fingerprints
     report="$("$1" verify --print-certs "$2")" || return
     mapfile -t fingerprints < <(
-        sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: (.*)$/\1/p' <<<"$report"
+        sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: (.*)$/\2/p' <<<"$report" | sort -u
     )
     [ "${#fingerprints[@]}" -eq 1 ] || {
         echo "Expected exactly one APK signing certificate." >&2
