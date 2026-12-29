@@ -1583,14 +1583,16 @@ for mod_bzl in "$COMMON_DIR/modules.bzl" "$COMMON_DIR/bazel/modules_private.bzl"
   sed -i -E '/"arch\/arm64\/crypto\/(aes-neon-bs|aes-neon-blk|aes-ce-ccm|sha3-ce|nhpoly1305-neon)\.ko",/d' "$mod_bzl"
 done
 
-for dead_cfg in \
-  CONFIG_BLK_WBT \
-  CONFIG_NETFILTER_XT_TARGET_TRACE \
-  CONFIG_CIFS_DEBUG; do
-  disable_kcfg_if_safe "$dead_cfg"
+# NOTE: NEVER disable stock GKI =y configs like CONFIG_BLK_WBT (adds wbt_flags in struct request,
+# include/linux/blk-mq.h:117) or CONFIG_NETFILTER_XT_TARGET_TRACE (adds nf_trace in struct sk_buff,
+# include/linux/skbuff.h:972) — disabling either mutates GKI KMI struct CRCs (__task_pid_nr_ns,
+# __alloc_skb, blk_mq_free_request) and rejects vendor bootprof.ko at 0.66s!
+for keep_kmi in CONFIG_BLK_WBT CONFIG_NETFILTER_XT_TARGET_TRACE CONFIG_CIFS_DEBUG; do
+  sed -i "/^# ${keep_kmi} is not set$/d" "$DEFCONFIG"
+  grep -q "^${keep_kmi}=y$" "$DEFCONFIG" || echo "${keep_kmi}=y" >> "$DEFCONFIG"
 done
 
-summary_ok "Battery, Gaming, ARMv9.2 & Crypto Defaults" "armv8.5-a+crc + Cortex-A725 tune, -O3(lz4/zstd/erofs/f2fs), ARM64 CE Crypto(CCM/SHA3/NHPoly1305/AES-BS), Native DEFAULT_CAKE, vfs_cache=60, compaction=20, BLK_WBT/XT_TRACE/CIFS_DEBUG off"
+summary_ok "Battery, Gaming, ARMv9.2 & Crypto Defaults" "armv8.5-a+crc + Cortex-A725 tune, -O3(lz4/zstd/erofs/f2fs), ARM64 CE Crypto(CCM/SHA3/NHPoly1305/AES-BS), Native DEFAULT_CAKE, vfs_cache=60, compaction=20, 100% GKI KMI preserved"
 
 # ==============================================================================
 # 6. Disable TCP BIC so ColorOS init cannot override BBRv3 -> bic
@@ -1606,7 +1608,7 @@ fi
 # 9. Auto-Verification Check (Config & KMI Sanity)
 # ==============================================================================
 echo "=== [9/9] Auto-Verification Check ==="
-for req in CONFIG_SCHED_BORE=y CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y CONFIG_DEFAULT_CAKE=y CONFIG_LRU_GEN=y "# CONFIG_LRU_GEN_ENABLED is not set" CONFIG_BOEFFLA_WL_BLOCKER=y; do
+for req in CONFIG_SCHED_BORE=y CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y CONFIG_DEFAULT_CAKE=y CONFIG_LRU_GEN=y "# CONFIG_LRU_GEN_ENABLED is not set" CONFIG_BOEFFLA_WL_BLOCKER=y CONFIG_BLK_WBT=y CONFIG_NETFILTER_XT_TARGET_TRACE=y; do
   if grep -q "^${req}$" "$DEFCONFIG"; then
     echo "  [OK] $req"
   else

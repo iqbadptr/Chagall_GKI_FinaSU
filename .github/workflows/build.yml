@@ -2208,6 +2208,9 @@ jobs:
                 fi
                 tools/bazel --host_jvm_args=-Xmx1280m build --disk_cache=/home/runner/.cache/bazel --local_ram_resources=14336 --config=fast $LTO_FLAG $FRAG_FLAG //common:kernel_aarch64_dist || exit 1
                 strings ./bazel-bin/common/kernel_aarch64/Image | grep 'Linux version'
+                if [ "${{ inputs.android_version }}" = "android15" ] && [ "${{ inputs.kernel_version }}" = "6.6" ] && [ -f "$GITHUB_WORKSPACE/scripts/verify_kmi_crc.py" ]; then
+                  python3 "$GITHUB_WORKSPACE/scripts/verify_kmi_crc.py" ./bazel-bin/common/kernel_aarch64/Image ./bazel-bin || exit 1
+                fi
               fi
 
               echo "当前 KSU 最新提交日期: ${KSU_LATEST_COMMIT_DATE}"
