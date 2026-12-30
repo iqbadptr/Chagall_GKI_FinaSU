@@ -454,22 +454,6 @@ jobs:
           [ "${{ inputs.use_bbg }}" = "true" ] && AK3_MOUNT="${AK3_MOUNT:+${AK3_MOUNT} & }BBG"
           [ -z "$AK3_MOUNT" ] && AK3_MOUNT="Standard"
 
-          ak3_fmt_row() {
-            local lbl="$1" val="$2" line
-            line=$(printf "%-6s : %s" "$lbl" "$val")
-            printf "| %-38.38s |" "$line"
-          }
-
-          ROW_KERNEL=$(ak3_fmt_row "Kernel" "${AK3_KVER} LTS (${{ inputs.android_version }})")
-          ROW_ROOT=$(ak3_fmt_row   "Root"   "${AK3_ROOT}")
-          ROW_SCHED=$(ak3_fmt_row  "Sched"  "${AK3_SCHED}")
-          ROW_GOVS=$(ak3_fmt_row   "Govs"   "${AK3_GOVS}")
-          ROW_NET=$(ak3_fmt_row    "Net"    "${AK3_NET}")
-          ROW_BUILD=$(ak3_fmt_row  "Build"  "${AK3_BUILD}")
-          ROW_GUARD=$(ak3_fmt_row  "Guard"  "${AK3_GUARD}")
-          ROW_MOUNT=$(ak3_fmt_row  "Mount"  "${AK3_MOUNT}")
-          ROW_AUTHOR=$(ak3_fmt_row "Author" "Adi Putra")
-
           cat > AnyKernel3/anykernel.sh << AK3EOF
           ### AnyKernel3 Ramdisk Mod Script
           ## osm0sis @ xda-developers
@@ -518,32 +502,25 @@ jobs:
           esac
 
           ui_print " "
-          ui_print "+----------------------------------------+"
-          ui_print "|                                        |"
-          ui_print "|     ### #  #  ##   ###  ##  #   #      |"
-          ui_print "|    #    #  # #  # #    #  # #   #      |"
-          ui_print "|    #    #### #### # ## #### #   #      |"
-          ui_print "|    #    #  # #  # #  # #  # #   #      |"
-          ui_print "|     ### #  # #  #  ### #  # ### ###    |"
-          ui_print "|                                        |"
-          ui_print "|       CHAGALL GKI  -  XIAOMI 17T       |"
-          ui_print "+----------------------------------------+"
-          ui_print "${ROW_KERNEL}"
-          ui_print "${ROW_ROOT}"
-          ui_print "${ROW_SCHED}"
-          ui_print "${ROW_GOVS}"
-          ui_print "${ROW_NET}"
-          ui_print "${ROW_BUILD}"
-          ui_print "${ROW_GUARD}"
-          ui_print "${ROW_MOUNT}"
-          ui_print "${ROW_AUTHOR}"
-          ui_print "+----------------------------------------+"
+          ui_print "======================================"
+          ui_print "  CHAGALL GKI  |  XIAOMI 17T (mt6899)"
+          ui_print "  Linux ${AK3_KVER} LTS  |  ${{ inputs.android_version }}"
+          ui_print "======================================"
+          ui_print "  - Root   : ${AK3_ROOT}"
+          ui_print "  - Sched  : ${AK3_SCHED}"
+          ui_print "  - Govs   : ${AK3_GOVS}"
+          ui_print "  - Net    : ${AK3_NET}"
+          ui_print "  - Build  : ${AK3_BUILD}"
+          ui_print "  - Guard  : ${AK3_GUARD}"
+          ui_print "  - Mount  : ${AK3_MOUNT}"
+          ui_print "  - Author : Adi Putra"
+          ui_print "--------------------------------------"
           if \$ksu_supported; then
-              ui_print "| Status : GKI Supported (OK)            |"
+              ui_print "  -> GKI Check : Supported (OK)"
           else
-              ui_print "| Status : Non-GKI Device (ABORT)        |"
+              ui_print "  -> GKI Check : Non-GKI Device (ABORT)"
           fi
-          ui_print "+----------------------------------------+"
+          ui_print "======================================"
           \$ksu_supported || abort "Non-GKI device, abort."
 
           # boot install
@@ -557,9 +534,9 @@ jobs:
           fi
 
           ui_print " "
-          ui_print "+----------------------------------------+"
-          ui_print "|   Chagall GKI installed successfully!  |"
-          ui_print "+----------------------------------------+"
+          ui_print "======================================"
+          ui_print "  [OK] Chagall GKI installed cleanly!"
+          ui_print "======================================"
           ui_print " "
           AK3EOF
           chmod +x AnyKernel3/anykernel.sh
