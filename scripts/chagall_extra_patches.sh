@@ -1442,13 +1442,15 @@ for vfs_rel in ("fs/dcache.c", "mm/vmscan.c"):
             open(vfp, "w").write(vft.replace(old_vfs, new_vfs, 1))
             print(f"VM fix: sysctl_vfs_cache_pressure -> 60 in {vfs_rel}")
 
-# 6) net/ipv4/tcp_ipv4.c: TCP low-latency gaming defaults (TFO=3, ECN=2, slow_start=0, notsent_lowat=128KB, mtu_probing=1)
+# 6) net/ipv4/tcp_ipv4.c: TCP low-latency / anti-bufferbloat defaults (TFO=3, slow_start=0, notsent_lowat=16KB, limit_output=256KB, autocorking=0, mtu_probing=1)
 tf = os.path.join(cdir, "net/ipv4/tcp_ipv4.c")
 tt = open(tf).read()
 tcp_repls = [
     ("net->ipv4.sysctl_tcp_fastopen = TFO_CLIENT_ENABLE;", "net->ipv4.sysctl_tcp_fastopen = TFO_CLIENT_ENABLE | TFO_SERVER_ENABLE;"),
     ("net->ipv4.sysctl_tcp_slow_start_after_idle = 1;", "net->ipv4.sysctl_tcp_slow_start_after_idle = 0;"),
-    ("net->ipv4.sysctl_tcp_notsent_lowat = UINT_MAX;", "net->ipv4.sysctl_tcp_notsent_lowat = 131072;\n\tnet->ipv4.sysctl_tcp_mtu_probing = 1;"),
+    ("net->ipv4.sysctl_tcp_notsent_lowat = UINT_MAX;", "net->ipv4.sysctl_tcp_notsent_lowat = 16384;\n\tnet->ipv4.sysctl_tcp_mtu_probing = 1;"),
+    ("net->ipv4.sysctl_tcp_limit_output_bytes = 16 * 65536;", "net->ipv4.sysctl_tcp_limit_output_bytes = 4 * 65536;"),
+    ("net->ipv4.sysctl_tcp_autocorking = 1;", "net->ipv4.sysctl_tcp_autocorking = 0;"),
 ]
 for old_t, new_t in tcp_repls:
     if old_t in tt:
@@ -1584,9 +1586,10 @@ disable_kcfg_if_safe() {
   fi
 }
 
-sed -i '/^CONFIG_WQ_POWER_EFFICIENT_DEFAULT/d; /^CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^# CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^CONFIG_LRU_GEN_ENABLED/d; /^# CONFIG_LRU_GEN_ENABLED/d; /^CONFIG_NET_SCH_DEFAULT/d; /^CONFIG_DEFAULT_FQ/d; /^# CONFIG_DEFAULT_FQ/d; /^CONFIG_DEFAULT_CAKE/d; /^CONFIG_DEFAULT_PFIFO_FAST/d; /^# CONFIG_DEFAULT_PFIFO_FAST/d; /^CONFIG_DEFAULT_NET_SCH=/d' "$DEFCONFIG"
+sed -i '/^CONFIG_WQ_POWER_EFFICIENT_DEFAULT/d; /^CONFIG_KFENCE_DEFERRABLE/d; /^# CONFIG_KFENCE_DEFERRABLE/d; /^CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^# CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^CONFIG_LRU_GEN_ENABLED/d; /^# CONFIG_LRU_GEN_ENABLED/d; /^CONFIG_NET_SCH_DEFAULT/d; /^CONFIG_DEFAULT_FQ/d; /^# CONFIG_DEFAULT_FQ/d; /^CONFIG_DEFAULT_CAKE/d; /^CONFIG_DEFAULT_PFIFO_FAST/d; /^# CONFIG_DEFAULT_PFIFO_FAST/d; /^CONFIG_DEFAULT_NET_SCH=/d' "$DEFCONFIG"
 cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
+CONFIG_KFENCE_DEFERRABLE=y
 # CONFIG_RCU_LAZY_DEFAULT_OFF is not set
 CONFIG_LRU_GEN=y
 # CONFIG_LRU_GEN_ENABLED is not set
@@ -1644,7 +1647,7 @@ for keep_kmi in CONFIG_BLK_WBT CONFIG_NETFILTER_XT_TARGET_TRACE CONFIG_CIFS_DEBU
   grep -q "^${keep_kmi}=y$" "$DEFCONFIG" || echo "${keep_kmi}=y" >> "$DEFCONFIG"
 done
 
-summary_ok "Battery, Gaming, ARMv9.2, Binder/F2FS & Crypto Defaults" "armv8.5-a+crc + Cortex-A725 tune, -O3(lz4/zstd/erofs/f2fs/binder/slub/memory/vmscan/maple_tree/xarray/rbtree/bbr3/crypto), Binder debug=0, F2FS UFS4 discard fast-path, ARM64 CE Crypto, Native DEFAULT_CAKE, vfs_cache=60, 100% GKI KMI preserved"
+summary_ok "Battery, Gaming, ARMv9.2, Binder/F2FS & Crypto Defaults" "armv8.5-a+crc + Cortex-A725 tune, -O3(lz4/zstd/erofs/f2fs/binder/slub/memory/vmscan/maple_tree/xarray/rbtree/bbr3/crypto), KFENCE deferrable, Low-Jitter TCP(lowat=16K,out=256K,autocork=0), Binder debug=0, F2FS UFS4 discard fast-path, ARM64 CE Crypto, Native DEFAULT_CAKE, vfs_cache=60, 100% GKI KMI preserved"
 
 # ==============================================================================
 # 6. Disable TCP BIC so ColorOS init cannot override BBRv3 -> bic
@@ -1660,7 +1663,7 @@ fi
 # 9. Auto-Verification Check (Config & KMI Sanity)
 # ==============================================================================
 echo "=== [9/9] Auto-Verification Check ==="
-for req in CONFIG_SCHED_BORE=y CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y CONFIG_DEFAULT_CAKE=y CONFIG_LRU_GEN=y "# CONFIG_LRU_GEN_ENABLED is not set" CONFIG_BOEFFLA_WL_BLOCKER=y CONFIG_BLK_WBT=y CONFIG_NETFILTER_XT_TARGET_TRACE=y; do
+for req in CONFIG_SCHED_BORE=y CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y CONFIG_DEFAULT_CAKE=y CONFIG_KFENCE_DEFERRABLE=y CONFIG_LRU_GEN=y "# CONFIG_LRU_GEN_ENABLED is not set" CONFIG_BOEFFLA_WL_BLOCKER=y CONFIG_BLK_WBT=y CONFIG_NETFILTER_XT_TARGET_TRACE=y; do
   if grep -q "^${req}$" "$DEFCONFIG"; then
     echo "  [OK] $req"
   else
