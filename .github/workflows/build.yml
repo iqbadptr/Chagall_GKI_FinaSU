@@ -234,21 +234,56 @@ jobs:
           rmz_version: "3.1.1"
           testing: false
 
-      - name: 配置 12GB Swap 防护 (Full-LTO 内存保护)
+      - name: 配置 ZRAM + NVMe Swap 与 Runner 保护 (Full-LTO 防断连/防 OOM)
         run: |
-          echo "=== 当前内存与 Swap 状态 ==="
+          echo "=== 当前内存、Swap 与磁盘状态 ==="
           free -h
-          SWAP_MB=$(free -m | awk '/^Swap:/{print $2}')
-          if [ "${SWAP_MB:-0}" -lt 11000 ]; then
-            NEED_GB=12
-            echo "创建 ${NEED_GB}GB 高速 NVMe swapfile 防止 ld.lld Full-LTO + DWARF5 OOM..."
-            sudo fallocate -l ${NEED_GB}G /swapfile_lto || sudo dd if=/dev/zero of=/swapfile_lto bs=1M count=$((NEED_GB * 1024))
-            sudo chmod 600 /swapfile_lto
-            sudo mkswap /swapfile_lto
-            sudo swapon -p 10 /swapfile_lto
+          df -h / /mnt 2>/dev/null || df -h /
+
+          # 1) 优先挂载 12GB ZRAM 内存压缩交换区 (priority 100)：LLVM IR/DWARF5 压缩率 ~3.5x，极大降低磁盘换页抖动
+          if sudo modprobe zram num_devices=1 2>/dev/null && [ -b /dev/zram0 ]; then
+            echo "配置 12GB ZRAM (priority 100)..."
+            sudo swapoff /dev/zram0 2>/dev/null || true
+            echo 1 | sudo tee /sys/block/zram0/reset >/dev/null 2>&1 || true
+            if grep -q lz4 /sys/block/zram0/comp_algorithm 2>/dev/null; then
+              echo lz4 | sudo tee /sys/block/zram0/comp_algorithm >/dev/null 2>&1 || true
+            elif grep -q zstd /sys/block/zram0/comp_algorithm 2>/dev/null; then
+              echo zstd | sudo tee /sys/block/zram0/comp_algorithm >/dev/null 2>&1 || true
+            fi
+            echo $((12 * 1024 * 1024 * 1024)) | sudo tee /sys/block/zram0/disksize >/dev/null
+            sudo mkswap /dev/zram0
+            sudo swapon -p 100 /dev/zram0
+          else
+            echo "ZRAM 不可用，仅使用本地 NVMe Swapfile"
           fi
-          sudo sysctl -w vm.swappiness=30 >/dev/null 2>&1 || true
+
+          # 2) 在高速本地临时盘 /mnt (Azure NVMe) 创建 20GB Swapfile (priority 10) 作为 Full-LTO 兜底
+          SWAP_TARGET="/swapfile_lto"
+          MNT_AVAIL_GB=$(df -BG /mnt 2>/dev/null | awk 'NR==2{gsub(/G/,"",$4); print $4+0}')
+          if [ -d /mnt ] && [ "${MNT_AVAIL_GB:-0}" -ge 24 ]; then
+            SWAP_TARGET="/mnt/swapfile_lto"
+          fi
+          if [ ! -f "$SWAP_TARGET" ]; then
+            NEED_GB=20
+            echo "创建 ${NEED_GB}GB Swapfile 于 ${SWAP_TARGET} (priority 10)..."
+            sudo fallocate -l ${NEED_GB}G "$SWAP_TARGET" || sudo dd if=/dev/zero of="$SWAP_TARGET" bs=1M count=$((NEED_GB * 1024))
+            sudo chmod 600 "$SWAP_TARGET"
+            sudo mkswap "$SWAP_TARGET"
+            sudo swapon -p 10 "$SWAP_TARGET"
+          fi
+
+          # 3) 调优换页策略并保护 GitHub Actions Runner 进程绝不被 OOM 或 I/O 饿死导致 lost communication
+          sudo sysctl -w vm.swappiness=80 >/dev/null 2>&1 || true
+          sudo sysctl -w vm.page-cluster=0 >/dev/null 2>&1 || true
+          sudo sysctl -w vm.vfs_cache_pressure=100 >/dev/null 2>&1 || true
+          for rpid in $(pgrep -f 'Runner\.(Worker|Listener)' 2>/dev/null || true); do
+            echo -1000 | sudo tee "/proc/${rpid}/oom_score_adj" >/dev/null 2>&1 || true
+            sudo renice -n -15 -p "$rpid" >/dev/null 2>&1 || true
+            sudo ionice -c 1 -n 0 -p "$rpid" >/dev/null 2>&1 || true
+          done
+          echo "=== 配置完成后的内存与 Swap 状态 ==="
           free -h
+          swapon --show
 
       - name: 检出代码仓库
         uses: actions/checkout@v7
@@ -387,29 +422,53 @@ jobs:
           AK3_KVER="${{ inputs.kernel_version }}.${{ inputs.display_sub || inputs.sub_level }}"
           AK3_KSU_TAG="${{ inputs.ksu_version_label }}"
           AK3_ROOT="${{ inputs.ksu_variant }}${AK3_KSU_TAG:+ ${AK3_KSU_TAG}}"
-          [ "${{ inputs.enable_susfs }}" = "true" ] && AK3_ROOT="${AK3_ROOT} + SUSFS v2.4.0"
+          [ "${{ inputs.enable_susfs }}" = "true" ] && AK3_ROOT="${AK3_ROOT} + SUSFS 2.4.0"
 
           AK3_SCHED=""
           [ "${{ inputs.use_bore }}" = "true" ] && AK3_SCHED="BORE v7.1.0r2"
           if [ "${{ inputs.use_adios }}" = "true" ]; then
-            AK3_SCHED="${AK3_SCHED:+${AK3_SCHED} | }ADIOS v4.0.0-rc1"
+            AK3_SCHED="${AK3_SCHED:+${AK3_SCHED} + }ADIOS v4.0"
           fi
           [ -z "$AK3_SCHED" ] && AK3_SCHED="Stock EEVDF"
 
           AK3_GOVS="sugov_ext"
-          [ "${{ inputs.use_reflex }}" = "true" ] && AK3_GOVS="${AK3_GOVS}, Reflex v0.4.0"
-          [ "${{ inputs.use_smartutil }}" = "true" ] && AK3_GOVS="${AK3_GOVS}, Smartutil v0.3.0"
+          [ "${{ inputs.use_reflex }}" = "true" ] && AK3_GOVS="${AK3_GOVS}, Reflex"
+          [ "${{ inputs.use_smartutil }}" = "true" ] && AK3_GOVS="${AK3_GOVS}, Smartutil"
 
           AK3_NET="Stock"
-          [ "${{ inputs.use_net_enhance }}" = "true" ] && AK3_NET="BBRv3 + CAKE (Default) + TTL/HL"
+          [ "${{ inputs.use_net_enhance }}" = "true" ] && AK3_NET="BBRv3 + CAKE + TTL/HL"
 
-          AK3_EXTRAS=""
-          [ "${{ inputs.use_boeffla }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }Boeffla v1.1.0"
-          [ "${{ inputs.use_bbg }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }BBG"
-          [ "${{ inputs.use_nomount }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }NoMount v2.4.1+"
-          [ "${{ inputs.use_rekernel }}" = "true" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }Re-Kernel v11.7"
-          [ "${{ inputs.lto_mode }}" = "full" ] && AK3_EXTRAS="${AK3_EXTRAS:+${AK3_EXTRAS}, }A725 Full-LTO"
-          [ -z "$AK3_EXTRAS" ] && AK3_EXTRAS="Standard"
+          if [ "${{ inputs.lto_mode }}" = "full" ]; then
+            AK3_BUILD="Cortex-A725 Full-LTO (v8.5a)"
+          else
+            AK3_BUILD="Cortex-A725 ThinLTO (v8.5a)"
+          fi
+
+          AK3_GUARD=""
+          [ "${{ inputs.use_rekernel }}" = "true" ] && AK3_GUARD="Re-Kernel v11.7"
+          [ "${{ inputs.use_boeffla }}" = "true" ] && AK3_GUARD="${AK3_GUARD:+${AK3_GUARD} + }Boeffla"
+          [ -z "$AK3_GUARD" ] && AK3_GUARD="Standard"
+
+          AK3_MOUNT=""
+          [ "${{ inputs.use_nomount }}" = "true" ] && AK3_MOUNT="NoMount v2.4.1+"
+          [ "${{ inputs.use_bbg }}" = "true" ] && AK3_MOUNT="${AK3_MOUNT:+${AK3_MOUNT} & }BBG"
+          [ -z "$AK3_MOUNT" ] && AK3_MOUNT="Standard"
+
+          ak3_fmt_row() {
+            local lbl="$1" val="$2" line
+            line=$(printf "%-6s : %s" "$lbl" "$val")
+            printf "| %-38.38s |" "$line"
+          }
+
+          ROW_KERNEL=$(ak3_fmt_row "Kernel" "${AK3_KVER} LTS (${{ inputs.android_version }})")
+          ROW_ROOT=$(ak3_fmt_row   "Root"   "${AK3_ROOT}")
+          ROW_SCHED=$(ak3_fmt_row  "Sched"  "${AK3_SCHED}")
+          ROW_GOVS=$(ak3_fmt_row   "Govs"   "${AK3_GOVS}")
+          ROW_NET=$(ak3_fmt_row    "Net"    "${AK3_NET}")
+          ROW_BUILD=$(ak3_fmt_row  "Build"  "${AK3_BUILD}")
+          ROW_GUARD=$(ak3_fmt_row  "Guard"  "${AK3_GUARD}")
+          ROW_MOUNT=$(ak3_fmt_row  "Mount"  "${AK3_MOUNT}")
+          ROW_AUTHOR=$(ak3_fmt_row "Author" "Adi Putra")
 
           cat > AnyKernel3/anykernel.sh << AK3EOF
           ### AnyKernel3 Ramdisk Mod Script
@@ -459,21 +518,33 @@ jobs:
           esac
 
           ui_print " "
-          ui_print "========================================"
-          ui_print "     ╔═╗┬ ┬┌─┐┌─┐┌─┐┬  ┬   ╔═╗╦╔═╦"
-          ui_print "     ║  ├─┤├─┤│ ┬├─┤│  │   ║ ╦╠╩╗║"
-          ui_print "     ╚═╝┴ ┴┴ ┴└─┘┴ ┴┴─┘┴─┘ ╚═╝╩ ╩╩"
-          ui_print "========================================"
-          ui_print "  Kernel  : ${AK3_KVER} (${{ inputs.android_version }})"
-          ui_print "  Root    : ${AK3_ROOT}"
-          ui_print "  Sched   : ${AK3_SCHED}"
-          ui_print "  Govs    : ${AK3_GOVS}"
-          ui_print "  Network : ${AK3_NET}"
-          ui_print "  Extras  : ${AK3_EXTRAS}"
-          ui_print "  Author  : Adi Putra"
-          ui_print "========================================"
-          ui_print "  GKI Supported: \$ksu_supported"
-          \$ksu_supported || abort "  Non-GKI device, abort."
+          ui_print "+----------------------------------------+"
+          ui_print "|                                        |"
+          ui_print "|     ### #  #  ##   ###  ##  #   #      |"
+          ui_print "|    #    #  # #  # #    #  # #   #      |"
+          ui_print "|    #    #### #### # ## #### #   #      |"
+          ui_print "|    #    #  # #  # #  # #  # #   #      |"
+          ui_print "|     ### #  # #  #  ### #  # ### ###    |"
+          ui_print "|                                        |"
+          ui_print "|       CHAGALL GKI  -  XIAOMI 17T       |"
+          ui_print "+----------------------------------------+"
+          ui_print "${ROW_KERNEL}"
+          ui_print "${ROW_ROOT}"
+          ui_print "${ROW_SCHED}"
+          ui_print "${ROW_GOVS}"
+          ui_print "${ROW_NET}"
+          ui_print "${ROW_BUILD}"
+          ui_print "${ROW_GUARD}"
+          ui_print "${ROW_MOUNT}"
+          ui_print "${ROW_AUTHOR}"
+          ui_print "+----------------------------------------+"
+          if \$ksu_supported; then
+              ui_print "| Status : GKI Supported (OK)            |"
+          else
+              ui_print "| Status : Non-GKI Device (ABORT)        |"
+          fi
+          ui_print "+----------------------------------------+"
+          \$ksu_supported || abort "Non-GKI device, abort."
 
           # boot install
           split_boot
@@ -486,7 +557,9 @@ jobs:
           fi
 
           ui_print " "
-          ui_print "  Chagall GKI installed successfully."
+          ui_print "+----------------------------------------+"
+          ui_print "|   Chagall GKI installed successfully!  |"
+          ui_print "+----------------------------------------+"
           ui_print " "
           AK3EOF
           chmod +x AnyKernel3/anykernel.sh
@@ -2152,8 +2225,8 @@ jobs:
         uses: nick-fields/retry@v4
         with:
           shell: bash
-          timeout_minutes: 45
-          max_attempts: 3
+          timeout_minutes: 90
+          max_attempts: 2
           retry_on: timeout
           command: |
             LOG_DIR="$GITHUB_WORKSPACE/build-logs"
@@ -2207,7 +2280,9 @@ jobs:
                 if [ "$(printf '%s\n' "6.12" "$KVER_NUM" | sort -V | head -1)" = "6.12" ]; then
                   LTO_FLAG="--lto=none"
                 fi
-                tools/bazel --host_jvm_args=-Xmx1280m build --disk_cache=/home/runner/.cache/bazel --local_ram_resources=14336 --config=fast $LTO_FLAG $FRAG_FLAG //common:kernel_aarch64_dist || exit 1
+                echo "=== 编译前内存与 Swap 状态 ==="
+                free -h && swapon --show || true
+                nice -n 10 ionice -c 2 -n 7 tools/bazel --host_jvm_args=-Xmx1024m build --disk_cache=/home/runner/.cache/bazel --local_ram_resources=10240 --config=fast $LTO_FLAG $FRAG_FLAG //common:kernel_aarch64_dist || exit 1
                 strings ./bazel-bin/common/kernel_aarch64/Image | grep 'Linux version'
                 if [ "${{ inputs.android_version }}" = "android15" ] && [ "${{ inputs.kernel_version }}" = "6.6" ] && [ -f "$GITHUB_WORKSPACE/scripts/verify_kmi_crc.py" ]; then
                   python3 "$GITHUB_WORKSPACE/scripts/verify_kmi_crc.py" ./bazel-bin/common/kernel_aarch64/Image ./bazel-bin || exit 1
