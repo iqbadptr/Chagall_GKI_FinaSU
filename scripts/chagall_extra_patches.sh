@@ -92,22 +92,19 @@ if [ "$MERGE_LINUX_6_6_166" = "true" ]; then
 fi
 
 # ==============================================================================
-# 1. ADIOS I/O Scheduler (Linux 6.6 backport + Default MQ I/O Scheduler)
+# 1. ADIOS I/O Scheduler (Linux 6.6 backport — built-in optional; boot stays native CPQ SmartFocusIO)
 # ==============================================================================
 if [ "$USE_ADIOS" = "true" ]; then
-  echo "=== [1/3] Applying ADIOS I/O Scheduler (6.6 compat + Default) ==="
+  echo "=== [1/3] Applying ADIOS I/O Scheduler (6.6 compat, optional alongside native CPQ) ==="
   ADIOS_P1="$LOG_DIR/0001-adios.patch"
-  ADIOS_P2="$LOG_DIR/0002-adios-default.patch"
   curl -fsSL "https://raw.githubusercontent.com/firelzrd/adios/main/patches/testing/0001-6.12.44-adios-v4.0.0-rc1.patch" -o "$ADIOS_P1"
-  curl -fsSL "https://raw.githubusercontent.com/firelzrd/adios/main/patches/0002-Make-ADIOS-the-Default-I-O-scheduler.patch" -o "$ADIOS_P2"
 
   patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$ADIOS_P1" > "$LOG_DIR/adios_p1.log" 2>&1 || true
-  patch -d "$COMMON_DIR" -p1 --fuzz=3 --forward --batch < "$ADIOS_P2" > "$LOG_DIR/adios_p2.log" 2>&1 || true
   find "$COMMON_DIR/block" \( -name '*.rej' -o -name '*.orig' \) -delete
 
   if [ -f "$COMMON_DIR/block/adios.c" ]; then
     python3 - "$COMMON_DIR" << 'PYEOF'
-import sys, os, re
+import sys, os
 cdir = sys.argv[1]
 
 # 1) Linux 6.6 compat in block/adios.c: queue_limits.features / BLK_FEAT_ROTATIONAL -> !blk_queue_nonrot(q)
@@ -126,7 +123,7 @@ if "CONFIG_MQ_IOSCHED_ADIOS" not in mtxt:
     mtxt += "\nobj-$(CONFIG_MQ_IOSCHED_ADIOS)\t+= adios.o\n"
     open(mf, "w").write(mtxt)
 
-# 3) Ensure block/Kconfig.iosched has MQ_IOSCHED_ADIOS & MQ_IOSCHED_DEFAULT_ADIOS
+# 3) Ensure block/Kconfig.iosched has MQ_IOSCHED_ADIOS (without forcing it as default over HyperOS CPQ)
 kf = os.path.join(cdir, "block/Kconfig.iosched")
 ktxt = open(kf).read()
 if "config MQ_IOSCHED_ADIOS" not in ktxt:
@@ -137,50 +134,16 @@ config MQ_IOSCHED_ADIOS
 \thelp
 \t  The Adaptive Deadline I/O Scheduler (ADIOS) is a multi-queue I/O
 \t  scheduler with learning-based adaptive latency control.
-
-config MQ_IOSCHED_DEFAULT_ADIOS
-\tbool "Enable ADIOS I/O scheduler as default MQ I/O scheduler"
-\tdepends on MQ_IOSCHED_ADIOS=y
-\tdefault y
-\thelp
-\t  Enable the ADIOS I/O scheduler as the default scheduler for MQ I/O.
 """
     ktxt = ktxt.replace("endmenu", block + "\nendmenu", 1)
     open(kf, "w").write(ktxt)
-
-# 4) Patch block/elevator.c elevator_get_default() cleanly for Linux 6.6
-# Place CONFIG_MQ_IOSCHED_DEFAULT_ADIOS BEFORE BLK_MQ_F_NO_SCHED_BY_DEFAULT so UFS sd* defaults to adios on first boot
-# (virtual devices dm-*/loop*/zram0 use BLK_MQ_F_NO_SCHED and never enter elevator_get_default, so they stay none safely)
-ef = os.path.join(cdir, "block/elevator.c")
-etxt = open(ef).read()
-if "CONFIG_MQ_IOSCHED_DEFAULT_ADIOS" not in etxt:
-    m = re.search(
-        r'(static struct elevator_type \*elevator_get_default\(struct request_queue \*q\)\s*\{\n)(.*?return\s+(elevator_(?:find_)?get)\(([^;]*?)"mq-deadline"([^;]*?)\);)',
-        etxt,
-        re.DOTALL,
-    )
-    if m:
-        fn_call = f'{m.group(3)}({m.group(4)}"adios"{m.group(5)})'
-        repl = (
-            m.group(1)
-            + "#ifdef CONFIG_MQ_IOSCHED_DEFAULT_ADIOS\n"
-            + "\tif (!(q->tag_set->flags & BLK_MQ_F_STACKING))\n"
-            + f"\t\treturn {fn_call};\n"
-            + "#endif\n"
-            + m.group(2)
-        )
-        etxt = etxt[:m.start()] + repl + etxt[m.end():]
-        open(ef, "w").write(etxt)
-        print(f"ADIOS 6.6 fix: patched elevator_get_default() BEFORE NO_SCHED_BY_DEFAULT using {fn_call}")
-    else:
-        print("WARNING: could not match elevator_get_default() pattern in block/elevator.c")
 PYEOF
     cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_MQ_IOSCHED_ADIOS=y
-CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y
+# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set
 EOF
     git_checkpoint "adios-applied"
-    summary_ok "ADIOS I/O Scheduler v4.0.0-rc1" "Enabled (6.6 backport) & set as default MQ I/O scheduler"
+    summary_ok "ADIOS I/O Scheduler v4.0.0-rc1" "Built-in optional (6.6 backport); UFS 4.1 boots natively into HyperOS CPQ SmartFocusIO"
   else
     if [ "$SKIP_INCOMPATIBLE" = "true" ]; then
       git_rollback "ADIOS I/O Scheduler"
@@ -1395,14 +1358,47 @@ python3 - "$COMMON_DIR" << 'PYEOF'
 import sys, os, re
 cdir = sys.argv[1]
 
-# 1) mm/vmstat.c: sysctl_stat_interval = 20 * HZ (reduce idle wakeups)
+# 1) mm/vmstat.c: sysctl_stat_interval = 60 * HZ (reduce idle wakeups from PID 0)
 vf = os.path.join(cdir, "mm/vmstat.c")
 v = open(vf).read()
 old_v = "int sysctl_stat_interval __read_mostly = HZ;"
-new_v = "int sysctl_stat_interval __read_mostly = 20 * HZ;"
+new_v = "int sysctl_stat_interval __read_mostly = 60 * HZ;"
 if old_v in v:
     open(vf, "w").write(v.replace(old_v, new_v, 1))
-    print("VM fix: sysctl_stat_interval -> 20 * HZ in mm/vmstat.c")
+    print("VM fix: sysctl_stat_interval -> 60 * HZ in mm/vmstat.c")
+
+# 1b) mm/mm_init.c: KMI-safe init_on_alloc default OFF (keeps CONFIG_INIT_ON_ALLOC_DEFAULT_ON=y so
+#     EXPORT_SYMBOL(init_on_alloc) stays struct static_key_true with 100% identical GKI KMI CRC,
+#     while early boot static_branch_disable(&init_on_alloc) removes 3-7% alloc zero-fill overhead)
+mif = os.path.join(cdir, "mm/mm_init.c")
+if os.path.isfile(mif):
+    mit = open(mif).read()
+    mit_new, n_ioa = re.subn(
+        r"(static\s+bool\s+_init_on_alloc_enabled_early\s+__ro_after_init\s*=\s*)IS_ENABLED\(CONFIG_INIT_ON_ALLOC_DEFAULT_ON\);",
+        r"\g<1>false;",
+        mit,
+        count=1,
+    )
+    if n_ioa:
+        open(mif, "w").write(mit_new)
+        print("VM fix: KMI-safe _init_on_alloc_enabled_early -> false in mm/mm_init.c")
+
+# 1c) mm/page-writeback.c: dirty_writeback_interval = 15s (1500cs, strictly < F2FS cp_interval 60s)
+pwf = os.path.join(cdir, "mm/page-writeback.c")
+if os.path.isfile(pwf):
+    pwt = open(pwf).read()
+    if "unsigned int dirty_writeback_interval = 5 * 100;" in pwt:
+        open(pwf, "w").write(pwt.replace("unsigned int dirty_writeback_interval = 5 * 100;", "unsigned int dirty_writeback_interval = 15 * 100;", 1))
+        print("VM fix: dirty_writeback_interval -> 1500cs in mm/page-writeback.c")
+
+# 1d) mm/huge_memory.c: THP defrag = never by default (aligned with transparent_hugepage=never cmdline)
+hmf = os.path.join(cdir, "mm/huge_memory.c")
+if os.path.isfile(hmf):
+    hmt = open(hmf).read()
+    old_thp = "\t(1<<TRANSPARENT_HUGEPAGE_DEFRAG_REQ_MADV_FLAG)|"
+    if old_thp in hmt:
+        open(hmf, "w").write(hmt.replace(old_thp, "\t/* Chagall: THP defrag=never by default */", 1))
+        print("VM fix: THP defrag -> never in mm/huge_memory.c")
 
 # 2) mm/page_alloc.c: watermark_boost_factor = 0 (prevent kswapd thrashing & gaming stutter)
 pf = os.path.join(cdir, "mm/page_alloc.c")
@@ -1457,15 +1453,15 @@ for old_t, new_t in tcp_repls:
 open(tf, "w").write(tt)
 
 # 7) arch/arm64/Makefile: Homogeneous 8x Cortex-A725 (0xd87, Armv9.2-A) ISA & pipeline tuning
-#    Placed BEFORE -mgeneral-regs-only so integer ISA (LSE, RCPC LDAPR, FLAGM, inline CRC32X) is unlocked
-#    across vmlinux while keeping -mgeneral-regs-only & per-file crypto NEON CFLAGS 100% intact & KMI-safe.
+#    Placed BEFORE -mgeneral-regs-only so integer ISA (Armv8.6/8.7-A: LSE, RCPC LDAPR, FLAGM2, WFXT, ECV, DGH, SB, inline CRC32X)
+#    is unlocked across vmlinux while keeping -mgeneral-regs-only & per-file crypto NEON CFLAGS 100% intact & KMI-safe.
 amf = os.path.join(cdir, "arch/arm64/Makefile")
 am = open(amf).read()
 m_anchor = "KBUILD_CFLAGS\t+= -mgeneral-regs-only"
-if "-march=armv8.5-a+crc" not in am:
+if "-march=armv8.7-a+crc" not in am and "-march=armv8.5-a+crc" not in am:
     isa_block = (
         "# Chagall MT6899 (8x Cortex-A725 Armv9.2-A) ISA & pipeline tuning (100% KMI-safe)\n"
-        "KBUILD_CFLAGS\t+= $(call cc-option,-march=armv8.5-a+crc)\n"
+        "KBUILD_CFLAGS\t+= $(call cc-option,-march=armv8.7-a+crc,$(call cc-option,-march=armv8.5-a+crc))\n"
         "KBUILD_CFLAGS\t+= $(call cc-option,-mtune=cortex-a725,$(call cc-option,-mtune=cortex-a720))\n"
     )
     if m_anchor in am:
@@ -1473,7 +1469,7 @@ if "-march=armv8.5-a+crc" not in am:
     else:
         am += "\n" + isa_block
     open(amf, "w").write(am)
-    print("ARCH fix: added -march=armv8.5-a+crc & -mtune=cortex-a725 (fallback a720) in arch/arm64/Makefile")
+    print("ARCH fix: added -march=armv8.7-a+crc (fallback v8.5-a) & -mtune=cortex-a725 in arch/arm64/Makefile")
 
 # 8) Targeted -O3 hot-path optimization for ZRAM compression, EROFS/F2FS, Binder IPC, MM/Core trees, BBRv3 & Crypto core
 for rel_mk in ("lib/lz4/Makefile", "lib/zstd/Makefile", "fs/erofs/Makefile", "fs/f2fs/Makefile"):
@@ -1490,7 +1486,11 @@ per_obj_o3 = {
     "drivers/android/Makefile": ("binder.o", "binder_alloc.o"),
     "mm/Makefile": ("slub.o", "memory.o", "vmscan.o", "zsmalloc.o"),
     "lib/Makefile": ("maple_tree.o", "xarray.o", "rbtree.o"),
-    "net/ipv4/Makefile": ("tcp_bbr.o",),
+    "net/core/Makefile": ("dev.o",),
+    "net/ipv4/Makefile": ("tcp_bbr.o", "tcp_input.o", "tcp_output.o"),
+    "net/sched/Makefile": ("sch_cake.o",),
+    "block/Makefile": ("blk-mq.o",),
+    "fs/Makefile": ("dcache.o", "namei.o"),
     "crypto/Makefile": ("aead.o", "skcipher.o", "shash.o"),
 }
 for rel_mk, objs in per_obj_o3.items():
@@ -1584,11 +1584,16 @@ disable_kcfg_if_safe() {
   fi
 }
 
-sed -i '/^CONFIG_WQ_POWER_EFFICIENT_DEFAULT/d; /^CONFIG_KFENCE_DEFERRABLE/d; /^# CONFIG_KFENCE_DEFERRABLE/d; /^CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^# CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^CONFIG_LRU_GEN_ENABLED/d; /^# CONFIG_LRU_GEN_ENABLED/d; /^CONFIG_NET_SCH_DEFAULT/d; /^CONFIG_DEFAULT_FQ/d; /^# CONFIG_DEFAULT_FQ/d; /^CONFIG_DEFAULT_CAKE/d; /^CONFIG_DEFAULT_PFIFO_FAST/d; /^# CONFIG_DEFAULT_PFIFO_FAST/d; /^CONFIG_DEFAULT_NET_SCH=/d' "$DEFCONFIG"
+sed -i '/^CONFIG_WQ_POWER_EFFICIENT_DEFAULT/d; /^CONFIG_KFENCE_DEFERRABLE/d; /^# CONFIG_KFENCE_DEFERRABLE/d; /^CONFIG_KFENCE_STATIC_KEYS/d; /^# CONFIG_KFENCE_STATIC_KEYS/d; /^CONFIG_KFENCE_SAMPLE_INTERVAL/d; /^CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^# CONFIG_RCU_LAZY_DEFAULT_OFF/d; /^CONFIG_RCU_NOCB_CPU_DEFAULT_ALL/d; /^# CONFIG_RCU_NOCB_CPU_DEFAULT_ALL/d; /^CONFIG_PM_WAKELOCKS_GC/d; /^# CONFIG_PM_WAKELOCKS_GC/d; /^CONFIG_FAT_DEFAULT_IOCHARSET/d; /^CONFIG_LRU_GEN_ENABLED/d; /^# CONFIG_LRU_GEN_ENABLED/d; /^CONFIG_NET_SCH_DEFAULT/d; /^CONFIG_DEFAULT_FQ/d; /^# CONFIG_DEFAULT_FQ/d; /^CONFIG_DEFAULT_CAKE/d; /^CONFIG_DEFAULT_PFIFO_FAST/d; /^# CONFIG_DEFAULT_PFIFO_FAST/d; /^CONFIG_DEFAULT_NET_SCH=/d' "$DEFCONFIG"
 cat >> "$DEFCONFIG" << 'EOF'
 CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
 CONFIG_KFENCE_DEFERRABLE=y
+CONFIG_KFENCE_STATIC_KEYS=y
+CONFIG_KFENCE_SAMPLE_INTERVAL=0
 # CONFIG_RCU_LAZY_DEFAULT_OFF is not set
+CONFIG_RCU_NOCB_CPU_DEFAULT_ALL=y
+CONFIG_PM_WAKELOCKS_GC=y
+CONFIG_FAT_DEFAULT_IOCHARSET="utf8"
 CONFIG_LRU_GEN=y
 # CONFIG_LRU_GEN_ENABLED is not set
 CONFIG_NET_SCH_CAKE=y
@@ -1612,14 +1617,37 @@ fi
 for extra_cfg in \
   CONFIG_SYN_COOKIES \
   CONFIG_NET_SCH_CAKE \
+  CONFIG_NET_SCH_PIE \
+  CONFIG_NET_SCH_FQ_PIE \
   CONFIG_NETFILTER_XT_TARGET_HL \
+  CONFIG_NF_FLOW_TABLE \
+  CONFIG_NF_FLOW_TABLE_INET \
+  CONFIG_NFT_FLOW_OFFLOAD \
+  CONFIG_MPTCP \
+  CONFIG_MPTCP_IPV6 \
   CONFIG_BPF_UNPRIV_DEFAULT_OFF \
   CONFIG_CRYPTO_AES_ARM64_CE_CCM \
   CONFIG_CRYPTO_SHA3_ARM64 \
+  CONFIG_CRYPTO_SM3_ARM64_CE \
+  CONFIG_CRYPTO_SM4_ARM64_CE \
+  CONFIG_CRYPTO_SM4_ARM64_CE_BLK \
+  CONFIG_CRYPTO_SM4_ARM64_CE_GCM \
+  CONFIG_CRYPTO_SM4_ARM64_CE_CCM \
   CONFIG_CRYPTO_NHPOLY1305_NEON \
   CONFIG_CRYPTO_AES_ARM64_NEON_BLK \
   CONFIG_CRYPTO_AES_ARM64_BS \
   CONFIG_NTFS3_FS \
+  CONFIG_NTFS3_FS_POSIX_ACL \
+  CONFIG_NTFS3_LZX_XPRESS \
+  CONFIG_NTFS3_64BIT_CLUSTER \
+  CONFIG_NLS_UTF8 \
+  CONFIG_FAT_DEFAULT_UTF8 \
+  CONFIG_SQUASHFS \
+  CONFIG_SQUASHFS_LZ4 \
+  CONFIG_SQUASHFS_ZSTD \
+  CONFIG_SQUASHFS_XATTR \
+  CONFIG_EROFS_FS_ZIP_LZMA \
+  CONFIG_EROFS_FS_ZIP_DEFLATE \
   CONFIG_INPUT_JOYSTICK \
   CONFIG_JOYSTICK_XPAD \
   CONFIG_JOYSTICK_XPAD_FF \
@@ -1633,7 +1661,7 @@ done
 # Ensure none of the promoted built-in ARM64 crypto drivers remain listed in GKI modules.bzl
 for mod_bzl in "$COMMON_DIR/modules.bzl" "$COMMON_DIR/bazel/modules_private.bzl"; do
   [ -f "$mod_bzl" ] || continue
-  sed -i -E '/"arch\/arm64\/crypto\/(aes-neon-bs|aes-neon-blk|aes-ce-ccm|sha3-ce|nhpoly1305-neon)\.ko",/d' "$mod_bzl"
+  sed -i -E '/"arch\/arm64\/crypto\/(aes-neon-bs|aes-neon-blk|aes-ce-ccm|sha3-ce|sm3-ce|sm4-ce|sm4-ce-blk|sm4-ce-gcm|sm4-ce-ccm|nhpoly1305-neon)\.ko",/d' "$mod_bzl"
 done
 
 # NOTE: NEVER disable stock GKI =y configs like CONFIG_BLK_WBT (adds wbt_flags in struct request,
@@ -1645,7 +1673,7 @@ for keep_kmi in CONFIG_BLK_WBT CONFIG_NETFILTER_XT_TARGET_TRACE CONFIG_CIFS_DEBU
   grep -q "^${keep_kmi}=y$" "$DEFCONFIG" || echo "${keep_kmi}=y" >> "$DEFCONFIG"
 done
 
-summary_ok "Battery, Gaming, ARMv9.2, Binder/F2FS & Crypto Defaults" "armv8.5-a+crc + Cortex-A725 tune, -O3(lz4/zstd/erofs/f2fs/binder/slub/memory/vmscan/maple_tree/xarray/rbtree/bbr3/crypto), KFENCE deferrable, Mobile BBRv3 TCP(lowat=128K,out=1M,autocork=1), Binder debug=0, F2FS UFS4 discard fast-path, ARM64 CE Crypto, Native DEFAULT_CAKE, vfs_cache=60, 100% GKI KMI preserved"
+summary_ok "Battery, Gaming, ARMv9.2, Binder/F2FS & Crypto Defaults" "armv8.7-a+crc + Cortex-A725 tune, -O3(lz4/zstd/erofs/f2fs/dcache/namei/blk-mq/dev/tcp/sch_cake/binder/slub/memory/vmscan/maple_tree/xarray/rbtree/crypto), KMI-safe init_on_alloc=0, KFENCE static_keys+interval=0, RCU_NOCB_ALL+PM_WL_GC, BBRv3+CAKE+MPTCP+FlowOffload+FQ_PIE, SM3/SM4+ARM64 CE Crypto, NTFS3(ACL/LZX/64b)+FAT-UTF8+SquashFS+EROFS, dirty_wb=15s, THP defrag=never, 100% GKI KMI preserved"
 
 # ==============================================================================
 # 6. Disable TCP BIC so ColorOS init cannot override BBRv3 -> bic
@@ -1661,7 +1689,7 @@ fi
 # 9. Auto-Verification Check (Config & KMI Sanity)
 # ==============================================================================
 echo "=== [9/9] Auto-Verification Check ==="
-for req in CONFIG_SCHED_BORE=y CONFIG_MQ_IOSCHED_DEFAULT_ADIOS=y CONFIG_DEFAULT_CAKE=y CONFIG_KFENCE_DEFERRABLE=y CONFIG_LRU_GEN=y "# CONFIG_LRU_GEN_ENABLED is not set" CONFIG_BOEFFLA_WL_BLOCKER=y CONFIG_BLK_WBT=y CONFIG_NETFILTER_XT_TARGET_TRACE=y; do
+for req in CONFIG_SCHED_BORE=y CONFIG_MQ_IOSCHED_ADIOS=y "# CONFIG_MQ_IOSCHED_DEFAULT_ADIOS is not set" CONFIG_DEFAULT_CAKE=y CONFIG_KFENCE_DEFERRABLE=y CONFIG_KFENCE_STATIC_KEYS=y CONFIG_KFENCE_SAMPLE_INTERVAL=0 CONFIG_RCU_NOCB_CPU_DEFAULT_ALL=y CONFIG_PM_WAKELOCKS_GC=y CONFIG_LRU_GEN=y "# CONFIG_LRU_GEN_ENABLED is not set" CONFIG_BOEFFLA_WL_BLOCKER=y CONFIG_BLK_WBT=y CONFIG_NETFILTER_XT_TARGET_TRACE=y; do
   if grep -q "^${req}$" "$DEFCONFIG"; then
     echo "  [OK] $req"
   else

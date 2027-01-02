@@ -1,4 +1,4 @@
-name: Chagall (Xiaomi 17T) - 6.6.166 Official AOSP LTS (FinaSU v2.3.0 + SUSFS 2.4.0 + BORE 7.1.0r2 + Re-Kernel)
+name: Chagall (Xiaomi 17T) - 6.6.166 Official AOSP LTS (FinaSU v2.3.1 + SUSFS 2.4.0 + BORE 7.1.0r2 + CPQ + NTSync)
 
 permissions:
   contents: write
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       use_adios:
-        description: "ADIOS v4.0.0-rc1 I/O Scheduler (Default MQ I/O)"
+        description: "ADIOS v4.0.0-rc1 I/O Scheduler (Opsional Built-in; Default Boot Native CPQ)"
         required: true
         type: boolean
         default: true
@@ -82,6 +82,11 @@ on:
         required: false
         type: string
         default: ""
+      use_ntsync:
+        description: "Standalone NTSync driver (/dev/ntsync untuk Winlator/Wine/GameHub)"
+        required: false
+        type: boolean
+        default: true
       lto_mode:
         description: "Clang LTO Mode (full = Whole-Program Full LTO, thin = ThinLTO)"
         required: false
@@ -90,7 +95,7 @@ on:
 
 jobs:
   get-ksu-manager:
-    name: Fetch FinaSU v2.3.0 Manager Metadata
+    name: Fetch FinaSU v2.3.1 Manager Metadata
     uses: ./.github/workflows/get-manager.yml
     with:
       kernelsu_variant: FinaSU
@@ -98,7 +103,7 @@ jobs:
       ksu_mode: "skip_susfs_mod"
 
   build-chagall-6-6-166:
-    name: "Chagall 6.6.166 Official AOSP LTS (FinaSU v2.3.0 + BORE 7.1.0r2 + ADIOS 4 + Re-Kernel)"
+    name: "Chagall 6.6.166 Official AOSP LTS (FinaSU v2.3.1 + BORE 7.1.0r2 + CPQ/ADIOS + Re-Kernel + NTSync)"
     needs: get-ksu-manager
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/build.yml
@@ -124,7 +129,7 @@ jobs:
       use_kpm: false
       supp_op: false
       droidspaces: "off"
-      droidspaces_ntsync: false
+      droidspaces_ntsync: ${{ inputs.use_ntsync }}
       cve_2026_43499_patch: true
       skip_incompatible: ${{ inputs.skip_incompatible }}
       artifact_upload_mode: "上传全部"
@@ -139,4 +144,9 @@ jobs:
       use_zram_lz4k_default: ${{ inputs.use_zram_lz4k_default }}
       use_zram_lz4k_oplus_default: ${{ inputs.use_zram_lz4k_oplus_default }}
       disable_tcp_bic: ${{ inputs.disable_tcp_bic }}
+      use_ntsync:
+        description: "Standalone NTSync driver (/dev/ntsync untuk Winlator/Wine/GameHub)"
+        required: false
+        type: boolean
+        default: true
       lto_mode: ${{ inputs.lto_mode || 'full' }}

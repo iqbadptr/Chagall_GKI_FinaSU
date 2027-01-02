@@ -427,7 +427,7 @@ jobs:
           AK3_SCHED=""
           [ "${{ inputs.use_bore }}" = "true" ] && AK3_SCHED="BORE v7.1.0r2"
           if [ "${{ inputs.use_adios }}" = "true" ]; then
-            AK3_SCHED="${AK3_SCHED:+${AK3_SCHED} + }ADIOS v4.0"
+            AK3_SCHED="${AK3_SCHED:+${AK3_SCHED} + }CPQ/ADIOS"
           fi
           [ -z "$AK3_SCHED" ] && AK3_SCHED="Stock EEVDF"
 
@@ -436,17 +436,18 @@ jobs:
           [ "${{ inputs.use_smartutil }}" = "true" ] && AK3_GOVS="${AK3_GOVS}, Smartutil"
 
           AK3_NET="Stock"
-          [ "${{ inputs.use_net_enhance }}" = "true" ] && AK3_NET="BBRv3 + CAKE + TTL/HL"
+          [ "${{ inputs.use_net_enhance }}" = "true" ] && AK3_NET="BBRv3 + CAKE + MPTCP"
 
           if [ "${{ inputs.lto_mode }}" = "full" ]; then
-            AK3_BUILD="Cortex-A725 Full-LTO (v8.5a)"
+            AK3_BUILD="Cortex-A725 Full-LTO (v8.7a)"
           else
-            AK3_BUILD="Cortex-A725 ThinLTO (v8.5a)"
+            AK3_BUILD="Cortex-A725 ThinLTO (v8.7a)"
           fi
 
           AK3_GUARD=""
           [ "${{ inputs.use_rekernel }}" = "true" ] && AK3_GUARD="Re-Kernel v11.7"
           [ "${{ inputs.use_boeffla }}" = "true" ] && AK3_GUARD="${AK3_GUARD:+${AK3_GUARD} + }Boeffla"
+          [ "${{ inputs.droidspaces_ntsync }}" = "true" ] && AK3_GUARD="${AK3_GUARD:+${AK3_GUARD} + }NTSync"
           [ -z "$AK3_GUARD" ] && AK3_GUARD="Standard"
 
           AK3_MOUNT=""
@@ -1287,7 +1288,7 @@ jobs:
           fi
 
       - name: 注入 NTSync 内核配置
-        if: inputs.droidspaces != 'off' && inputs.droidspaces_ntsync && env.DROIDSPACES_SKIPPED != 'true'
+        if: inputs.droidspaces_ntsync && env.DROIDSPACES_SKIPPED != 'true'
         working-directory: ${{ env.KERNEL_ROOT }}/common
         run: |
           set -e
