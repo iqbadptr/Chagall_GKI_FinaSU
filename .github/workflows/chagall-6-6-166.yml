@@ -144,9 +144,4 @@ jobs:
       use_zram_lz4k_default: ${{ inputs.use_zram_lz4k_default }}
       use_zram_lz4k_oplus_default: ${{ inputs.use_zram_lz4k_oplus_default }}
       disable_tcp_bic: ${{ inputs.disable_tcp_bic }}
-      use_ntsync:
-        description: "Standalone NTSync driver (/dev/ntsync untuk Winlator/Wine/GameHub)"
-        required: false
-        type: boolean
-        default: true
       lto_mode: ${{ inputs.lto_mode || 'full' }}
